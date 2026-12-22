@@ -72,3 +72,13 @@ body:not(:has(.broadcast)) .player-options button.choice.correct:disabled{opacit
 .answer-result.wrong{background:#632739;color:#ffd1d7;border:1px solid #e8788b}
 .lifeline-result{color:#ffdc91;font-size:clamp(8px,.71vw,14px);text-align:center;line-height:1.08}
 @media(max-width:680px){.life-legend{gap:3px}.life-legend b{font-size:10px}.life-legend span,.life-legend small{font-size:8px}.broadcast-side .qrblock img{height:60px}.student-cast .person .avatar,.revealing .student-cast .person .avatar{width:25px}.student-cast .person .name{font-size:8px}.revealing .student-cast .person .name{font-size:8px}.answer-result{font-size:9px}.lifeline-result{font-size:7px}}
+/* Keep small groups prominent while preserving room for large result pages. */
+.student-cast .faces:not(:has(.person:nth-child(5))){grid-template-columns:repeat(auto-fit,minmax(0,1fr));display:flex;justify-content:center;align-items:center;gap:1.5vw}
+.student-cast .faces:not(:has(.person:nth-child(5))) .person{flex:0 1 23%;min-width:0}
+.student-cast .faces:not(:has(.person:nth-child(5))) .person .avatar{width:min(9vw,15vh)}
+.student-cast .faces:not(:has(.person:nth-child(5))) .person .name{font-size:clamp(12px,1.25vw,23px)}
+.revealing .faces:not(:has(.person:nth-child(5))) .answer-result{font-size:clamp(13px,1.4vw,25px)}
+.revealing .faces:not(:has(.person:nth-child(5))) .lifeline-result{font-size:clamp(10px,.95vw,18px)}
+.life-legend b{font-size:clamp(13px,1.25vw,23px)}
+.life-legend span,.life-legend small{font-size:clamp(10px,.95vw,17px)}
+@media(max-width:680px){.student-cast .faces:not(:has(.person:nth-child(5))) .person .avatar{width:32px}.student-cast .faces:not(:has(.person:nth-child(5))) .person .name{font-size:9px}.revealing .faces:not(:has(.person:nth-child(5))) .answer-result{font-size:10px}.revealing .faces:not(:has(.person:nth-child(5))) .lifeline-result{font-size:8px}}
