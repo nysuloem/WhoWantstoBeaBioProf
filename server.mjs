@@ -27,7 +27,7 @@ if(process.env.DATA_DIR&&path.resolve(process.env.DATA_DIR)!==path.resolve(DIR))
 }
 console.log('Question archive: '+history.length+' retired questions; using '+DIR);
 const duration=(key,def)=>process.env.NODE_ENV==='test'&&Number(process.env[key])>0?Number(process.env[key]):def;
-const ANSWER_MS=duration('TEST_ANSWER_MS',30000), LOCK_MS=duration('TEST_LOCK_MS',1400), REVEAL_MS=duration('TEST_REVEAL_MS',5500), WIN_MS=duration('TEST_WIN_MS',10000), JOIN_MS=duration('TEST_JOIN_MS',6000), PRESENCE_MS=duration('TEST_PRESENCE_MS',30000), STAGE_TTL=duration('TEST_STAGE_TTL',8000), INTRO_MAX=duration('TEST_INTRO_MAX',115000);
+const ANSWER_MS=duration('TEST_ANSWER_MS',30000), LOCK_MS=duration('TEST_LOCK_MS',1400), REVEAL_MS=duration('TEST_REVEAL_MS',5500), WIN_MS=duration('TEST_WIN_MS',10000), JOIN_MS=duration('TEST_JOIN_MS',6000), PRESENCE_MS=duration('TEST_PRESENCE_MS',30000), STAGE_TTL=duration('TEST_STAGE_TTL',8000), INTRO_MAX=duration('TEST_INTRO_MAX',115000), LEAD_MS=duration('TEST_LEAD_MS',5000);
 const CAPACITY=1000, PAGE_SIZE=12, PAGE_MS=duration('TEST_REVEAL_MS',4000);
 const QUESTION_MODEL=process.env.OPENAI_MODEL||'gpt-6.2-sol';
 let narrationCache=null,stageLease=null,stageSeenAt=0,generateNextAt=0;
@@ -67,12 +67,12 @@ function active(){return [...players.values()].filter(p=>p.status==='active')}
 function counts(except){const a=[0,0,0,0];for(const p of active())if(p.id!==except&&Number.isInteger(p.answer))a[p.answer]++;return a}
 function snapshot(p,auth=null){
  tick();
- const q=game.q,reveal=game.phase==='reveal',shown=['reading','open','locked','reveal'].includes(game.phase);
+ const q=game.q,reveal=game.phase==='reveal',questionRevealAt=game.phase==='reading'?game.phaseAt+LEAD_MS:null,shown=['reading','open','locked','reveal'].includes(game.phase)&&(questionRevealAt===null||Date.now()>=questionRevealAt);
  const stageView=!p&&auth?.role!=='professor';
- let state={serverTime:Date.now(),phaseAt:game.phaseAt,revealDisplayMs:game.revealDisplayMs,pageSize:PAGE_SIZE,pageMs:PAGE_MS,capacity:CAPACITY,answerDuration:ANSWER_MS,deadlineAt:game.deadlineAt,notice:game.notice,startsAt:game.lobbyStartAt,levels:LEVELS,cycle:game.cycle,level:game.level,phase:game.phase,sequence:game.sequence,question:q?{id:q.id,category:q.category,question:q.question,options:shown?q.options.slice(0,game.phase==='reading'?(game.revealedOptions||0):4):[],correct:reveal?q.correctIndex:undefined}:null,contestants:stageView?(reveal?game.lastPlayers:game.phase==='lobby'?eligible().map(publicPlayer):active().map(publicPlayer)):[],queued:[...players.values()].filter(p=>p.status==='queued').length,answered:reveal?game.lastPlayers.filter(p=>p.answered).length:active().filter(p=>p.answer!==null).length,hostPhoto:stageView&&game.hostPhoto?'/api/hostPortrait?v='+crypto.createHash('sha1').update(game.hostPhoto).digest('hex').slice(0,12):'',winners:stageView?game.winners:[],professorResult:reveal?{answer:game.hostAnswer,correct:game.hostAnswer===q.correctIndex}:undefined,hostAnswered:game.hostAnswer!==null};
- if(p)state.me={...publicPlayer(p),cycle:p.cycle,level:p.level,answer:p.answer,used:p.used,hidden:p.hidden,poll:p.roundLifelines.includes('survey')?counts(p.id):null,signature:p.signature||'',result:p.result||'',highestEducation:p.level>=3?'PhD':p.level===2?'Master’s':'Undergrad',hostAvailable:game.hostAnswer!==null};
+ let state={serverTime:Date.now(),phaseAt:game.phaseAt,questionRevealAt,revealDisplayMs:game.revealDisplayMs,pageSize:PAGE_SIZE,pageMs:PAGE_MS,capacity:CAPACITY,answerDuration:ANSWER_MS,deadlineAt:game.deadlineAt,notice:game.notice,startsAt:game.lobbyStartAt,levels:LEVELS,cycle:game.cycle,level:game.level,phase:game.phase,sequence:game.sequence,question:q?{id:q.id,category:shown?q.category:'',question:shown?q.question:'',options:shown?q.options.slice(0,game.phase==='reading'?(game.revealedOptions||0):4):[],correct:reveal?q.correctIndex:undefined}:null,contestants:stageView?(reveal?game.lastPlayers:game.phase==='lobby'?eligible().map(publicPlayer):active().map(publicPlayer)):[],queued:[...players.values()].filter(p=>p.status==='queued').length,answered:reveal?game.lastPlayers.filter(p=>p.answered).length:active().filter(p=>p.answer!==null).length,hostPhoto:stageView&&game.hostPhoto?'/api/hostPortrait?v='+crypto.createHash('sha1').update(game.hostPhoto).digest('hex').slice(0,12):'',winners:stageView?game.winners:[],professorResult:reveal?{answer:game.hostAnswer,correct:game.hostAnswer===q.correctIndex}:undefined,hostAnswered:game.hostAnswer!==null};
+ if(p)state.me={...publicPlayer(p),cycle:p.cycle,level:p.level,answer:p.answer,used:p.used,hidden:p.hidden,poll:p.roundLifelines.includes('survey')?counts(p.id):null,signature:p.signature||'',result:p.result||'',highestEducation:p.lastCorrectLevel>=0?LEVELS[p.lastCorrectLevel]:'High School',lastCorrectLevel:p.lastCorrectLevel,hostAvailable:game.hostAnswer!==null};
  if(auth?.role==='professor')Object.assign(state,{professor:true,hostAnswer:game.hostAnswer});
- if(auth?.role==='stage')Object.assign(state,{stageAuthorized:true,stageLeader:stageLive()&&stageLease===auth.token,hasKey:!!process.env.OPENAI_API_KEY,narrationOptions:game.phase==='reading'?q?.options:undefined});
+ if(auth?.role==='stage')Object.assign(state,{stageAuthorized:true,stageLeader:stageLive()&&stageLease===auth.token,hasKey:!!process.env.OPENAI_API_KEY,narrationOptions:game.phase==='reading'?q?.options:undefined,narrationQuestion:game.phase==='reading'?q?.question:undefined});
  return state;
 }
 function bad(message,status=400){throw Object.assign(new Error(message),{status})}
@@ -112,9 +112,10 @@ function tick(){
    return;
   }
   if(game.phase==='reading'){
-   const elapsed=now-game.phaseAt;
+   const elapsed=now-game.phaseAt-LEAD_MS;
+   if(elapsed<0)return;
    if(!stageLive()||game.readingFallbackAt!==null){
-    const total=game.readingFallbackAt!==null?Math.max(1,game.readingFallbackAt-game.phaseAt):readingEstimate(game.q);
+    const total=game.readingFallbackAt!==null?Math.max(1,game.readingFallbackAt-game.phaseAt-LEAD_MS):readingEstimate(game.q);
     const lines=[game.q.question,...game.q.options].map(t=>Math.max(2,t.split(/\s+/).length+2));
     let cursor=0;const words=lines.reduce((a,b)=>a+b,0);
     for(let i=0;i<4;i++){cursor+=lines[i];if(elapsed>=total*cursor/words)game.revealedOptions=Math.max(game.revealedOptions||0,i+1)}
@@ -140,6 +141,7 @@ function reveal(){
  for(const p of active()){
   const correct=p.answer===game.q.correctIndex;
   p.result=correct?'correct':p.answer===null?'missed':'incorrect';
+  if(correct)p.lastCorrectLevel=Math.max(p.lastCorrectLevel??-1,game.level);
   if(!correct){p.status='dismissed';}
   else if(game.level===6){p.status='winner';game.winners.push(publicPlayer(p));}
   else{p.status='queued';Object.assign(p,next);}
@@ -207,13 +209,13 @@ const server=http.createServer(async(req,res)=>{try{
   if(p&&p.status==='left')players.delete(req.headers['x-player-token']);
   const name=String(b.name||'').trim();if(!name||name.length>45)bad('Enter a name (up to 45 characters).');
   if(eligible().length>=CAPACITY)bad('Player capacity reached.');
-  const t=token(),player={id:token().slice(0,10),name,photo:validPhoto(b.photo),status:'queued',...entrySlot(),lastSeen:Date.now(),answer:null,hidden:[],roundLifelines:[],used:fresh()};players.set(t,player);return send(res,{token:t,state:snapshot(player)});
+  const t=token(),player={id:token().slice(0,10),name,photo:validPhoto(b.photo),status:'queued',...entrySlot(),lastCorrectLevel:-1,lastSeen:Date.now(),answer:null,hidden:[],roundLifelines:[],used:fresh()};players.set(t,player);return send(res,{token:t,state:snapshot(player)});
  }
  if(action==='rejoin'){
   if(!p||!['dismissed','winner','left'].includes(p.status))bad('You are already playing.');
   if(eligible().length>=CAPACITY)bad('Player capacity reached.');
   const slot=p.status==='left'?entrySlot():{cycle:game.phase==='lobby'?game.cycle:game.cycle+1,level:0};
-  Object.assign(p,{status:'queued',...slot,lastSeen:Date.now(),answer:null,hidden:[],roundLifelines:[],used:fresh(),result:'',signature:''});return send(res,snapshot(p))
+  Object.assign(p,{status:'queued',...slot,lastCorrectLevel:-1,lastSeen:Date.now(),answer:null,hidden:[],roundLifelines:[],used:fresh(),result:'',signature:''});return send(res,snapshot(p))
  }
  if(action==='leave'){if(p){p.status='left';p.result='left';players.delete(req.headers['x-player-token'])}tick();return send(res,{ok:true})}
 
@@ -224,10 +226,11 @@ const server=http.createServer(async(req,res)=>{try{
   if(auth?.role!=='stage'||stageLease!==auth.token||!stageLive())bad('Active stage authorization required.',403);
   if(game.phase!=='reading'||b.questionId!==game.q?.id)bad('This question is no longer waiting for narration.');
   if(action==='narrationStep'){
+   if(Date.now()<game.phaseAt+LEAD_MS)bad('Wait for the musical introduction.');
    if(!Number.isInteger(b.part)||b.part<1||b.part>4||b.part>(game.revealedOptions||0)+1)bad('Reveal answer options in order.');
    game.revealedOptions=Math.max(game.revealedOptions||0,b.part);
   }else if(action==='narrationDone'){if(game.revealedOptions!==4)bad('Reveal all four options first.');startAnswers(b.questionId);}
-  else game.readingFallbackAt=Math.max(Date.now()+duration('TEST_FALLBACK_MS',3500),game.phaseAt+readingEstimate(game.q));
+  else game.readingFallbackAt=Math.max(Date.now()+duration('TEST_FALLBACK_MS',3500),game.phaseAt+LEAD_MS+readingEstimate(game.q));
   return send(res,snapshot(null,auth));
  }
  if(auth?.role!=='professor')bad('Professor authorization required.',403);
