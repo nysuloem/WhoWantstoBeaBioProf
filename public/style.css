@@ -234,3 +234,17 @@ body:has(.stage.broadcast) #app{height:100dvh;display:grid;place-items:center}
 .revealing .student-cast .faces:has(.person:nth-child(9)) .person .avatar{width:calc(2.65 * var(--u))}
 .revealing .student-cast .faces:has(.person:nth-child(9)) .answer-result{font-size:calc(.96 * var(--u))}
 .revealing .student-cast .faces:has(.person:nth-child(9)) .lifeline-result{font-size:calc(.7 * var(--u))}
+
+/* Hold the TV's layout steady while the dramatic opening plays. */
+.broadcast .question-area.intro-hidden{visibility:hidden}
+/* Original compact vertical survey graph, isolated from the answer controls. */
+.survey-chart{width:100%;max-width:340px;justify-self:center;display:grid;gap:10px;padding:16px 14px 12px;background:linear-gradient(155deg,#132741,#080e1b);border:1px solid #6aade0;border-radius:12px;box-shadow:inset 0 0 18px #345c9533;text-align:center}
+.survey-chart h3{margin:0;font-size:19px;color:#f7f8fe}
+.survey-columns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.survey-column{display:grid;grid-template-rows:140px auto;min-width:0}
+.survey-track{position:relative;display:flex;align-items:end;justify-content:center;border-bottom:2px solid #9bb0c8;padding:22px 0 0}
+.survey-meter{position:relative;width:66%;height:var(--pct);min-height:2px}
+.survey-meter i{display:block;width:100%;height:100%;background:linear-gradient(90deg,#657d9a,#d1e6fa 42%,#91accd 78%,#607a9b);border-radius:4px 4px 0 0}
+.survey-meter strong{position:absolute;left:50%;bottom:100%;transform:translate(-50%,-4px);color:#fff;font-size:16px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.survey-letter{padding-top:5px;font-size:20px;font-weight:700;color:#f4f6fc}
+.survey-chart small{font-size:12px;color:#c3d3e9}
