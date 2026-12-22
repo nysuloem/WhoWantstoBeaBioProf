@@ -31,7 +31,7 @@ try{
  const a=await player('Alice'),b=await player('Bob'),d=await player('Dana');
  let state=await waitFor(s=>s.phase==='reading'&&s.level===0,stage);
  const firstID=state.question.id;
- assert.equal(state.deadlineAt,null);assert.equal(state.question.question,'');assert.ok(state.narrationQuestion);assert.equal((await get(a)).question.question,'');assert.equal((await get(a)).narrationQuestion,undefined);await post('narrationStep',{questionId:firstID,part:1},stage,400);assert.equal(state.question.options.length,0);assert.equal(state.narrationOptions.length,4);assert.equal((await get(a)).narrationOptions,undefined);await post('narrationStep',{questionId:firstID,part:2},stage,400);await post('narrationDone',{questionId:firstID},stage,400);
+ assert.equal(state.questionRevealAt-state.phaseAt,220);assert.equal(state.deadlineAt,null);assert.equal(state.question.question,'');assert.ok(state.narrationQuestion);assert.equal((await get(a)).question.question,'');assert.equal((await get(a)).narrationQuestion,undefined);await post('narrationStep',{questionId:firstID,part:1},stage,400);assert.equal(state.question.options.length,0);assert.equal(state.narrationOptions.length,4);assert.equal((await get(a)).narrationOptions,undefined);await post('narrationStep',{questionId:firstID,part:2},stage,400);await post('narrationDone',{questionId:firstID},stage,400);
  await post('answer',{questionId:firstID,index:0},a,400);
  await post('hostAnswer',{questionId:firstID,index:0},prof,400);
  await post('narrationDone',{questionId:firstID},prof,403);
@@ -51,14 +51,14 @@ try{
  assert.equal(results.contestants.find(p=>p.name==='Alice').answer,correct);assert.equal(results.contestants.find(p=>p.name==='Bob').answer,wrong);
  assert.equal(results.professorResult.answer,correct);assert.equal((await get(a)).contestants.length,0);
  assert.equal((await get(b)).me.status,'dismissed');assert.equal((await get(b)).me.highestEducation,'High School');
- await post('rejoin',{},b);assert.equal((await get(b)).me.cycle,2);assert.equal((await get(b)).me.level,0);
+ await post('rejoin',{},b);assert.equal((await get(b)).me.cycle,1);assert.equal((await get(b)).me.level,1);assert.equal((await get(b)).me.lastCorrectLevel,-1);assert.deepEqual((await get(b)).me.used,{fifty:false,plagiarize:false,survey:false});
  for(let level=1;level<=6;level++){
   state=await waitFor(s=>s.phase==='reading'&&s.level===level,stage);await get(a);await get(b);
   const id=state.question.id;assert.notEqual(id,firstID);
   const opened=await introduce(id,stage),i=opened.question.options.indexOf(key());
   assert.equal((await get(a)).me.used.fifty,true);assert.equal((await get(a)).me.poll,null);
   await post('answer',{questionId:id,index:i},a);assert.equal((await get(stage)).phase,'open');
-  if(level===1){assert.equal((await get(c)).me.status,'active');await post('answer',{questionId:id,index:(i+1)%4},c);await post('answer',{questionId:id,index:(i+1)%4},d)}
+  if(level===1){assert.equal((await get(c)).me.status,'active');await post('answer',{questionId:id,index:(i+1)%4},c);await post('answer',{questionId:id,index:(i+1)%4},d);assert.equal((await get(b)).me.status,'active');await post('answer',{questionId:id,index:(i+1)%4},b)}
   // Professor may answer every question without any admission or elimination.
   if(level!==2){const last=await post('hostAnswer',{questionId:id,index:(i+1)%4},prof);assert.equal(last.phase,'locked');assert.ok(last.deadlineAt-last.serverTime>100)}else{assert.equal((await get(stage)).phase,'open')}
   await waitFor(s=>s.phase==='locked'&&s.level===level,stage);
@@ -69,12 +69,14 @@ try{
  assert.equal((await post('sign',{signature:'Alice'},a)).me.signature,'Alice');
  const history=JSON.parse(fs.readFileSync(path.join(dir,'history.json')));
  assert.equal(history.length,7);assert.equal(new Set(history.map(q=>q.question)).size,7);
+ await post('rejoin',{},b);assert.equal((await get(b)).me.level,0);assert.equal((await get(b)).me.cycle,2);
  const restarting=await waitFor(s=>s.phase==='reading'&&s.level===0&&s.cycle===2,stage);
  assert.equal((await get(b)).me.status,'active');
  await post('leave',{},b);assert.equal((await get()).phase,'lobby');
  assert.equal((await get()).level,0);
  await sleep(250);assert.equal((await get()).phase,'lobby');
  const qr=await fetch(base+'/api/qr');assert.equal(qr.status,200);assert.equal(qr.headers.get('content-type'),'image/png');
+ const sound=await fetch(base+'/answer-reveal.mp3');assert.equal(sound.status,200);assert.equal(sound.headers.get('content-type'),'audio/mpeg');assert.deepEqual(Buffer.from(await sound.arrayBuffer()),Buffer.from(fs.readFileSync('public/answer-reveal.b64','utf8'),'base64'));
  await stop();await start({TEST_PRESENCE_MS:'700'});const archive=await (await fetch(base+'/api/health')).json();assert.equal(archive.retiredQuestions,JSON.parse(fs.readFileSync(path.join(dir,'history.json'))).length);assert.ok(archive.retiredQuestions>=7);
  const last=await player('Disconnect tester');const next=await waitFor(s=>s.phase==='reading'&&!!s.question?.question,last);
  assert.ok(!history.some(q=>q.question===next.question.question));
