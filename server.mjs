@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import QRCode from 'qrcode';
 import {studentJoinURL} from './join-url.mjs';
-import {bank} from './questions.mjs';
+import {bank,retiredSeedBank,QUESTION_PROFILE,isCurrentGeneratedQuestion,questionPrompt} from './questions.mjs';
 import {generateNarration,VOICE_MODEL} from './narration.mjs';
 const ROOT=path.dirname(fileURLToPath(import.meta.url)), DIR=process.env.RAILWAY_VOLUME_MOUNT_PATH||process.env.DATA_DIR||path.join(ROOT,'data');
 fs.mkdirSync(DIR,{recursive:true});
@@ -35,7 +35,7 @@ let advancing=false;
 let game={deadlineAt:null,phaseAt:Date.now(),cycle:1,level:0,phase:'lobby',q:null,hostAnswer:null,hostPhoto:read('professor-photo.json',''),sequence:0,winners:[],lastPlayers:[],notice:'',lobbyStartAt:null,readingFallbackAt:null,revealedOptions:0};
 const known=(q,rows,strictAnswer=false)=>rows.some(r=>norm(q.question)===norm(r.question)||norm(q.fact)===norm(r.fact)|| (norm(q.correct)===norm(r.correct)&&(strictAnswer||similar(q.question,r.question)>.30||similar(q.fact,r.fact)>.34))||similar(q.question,r.question)>.83||similar(q.fact,r.fact)>.84);
 function similar(a,b){const x=new Set(norm(a).split(' ').filter(w=>w.length>3)),y=new Set(norm(b).split(' ').filter(w=>w.length>3));return [...x].filter(w=>y.has(w)).length/Math.max(1,new Set([...x,...y]).size)}
-const pool=()=>[...bank,...extra].filter(q=>!known(q,history,true));
+const pool=()=>[...bank,...extra.filter(isCurrentGeneratedQuestion)].filter(q=>!known(q,history,true));
 const nextSlot=()=>game.phase==='lobby'?{cycle:game.cycle,level:0}:game.level===6?{cycle:game.cycle+1,level:0}:{cycle:game.cycle,level:game.level+1};
 const eligible=()=>[...players.values()].filter(p=>['active','queued'].includes(p.status));
 function entrySlot(){
@@ -155,21 +155,21 @@ async function generate(){
  if(!process.env.OPENAI_API_KEY)bad('Set OPENAI_API_KEY on the server first.');
  generation=true;
  try {
- const existing=[...bank,...extra,...legacy,...history];
- const prompt='Generate 21 original biology trivia questions, exactly 3 for each level 0 to 6, based ONLY on escalating rarity and specificity of biological knowledge, not multi-step reasoning, length, or technical jargon. The ladder is 0 Undergrad (solid university introductory biology, never high-school recall); 1 Undergrad Thesis Student (upper-year specialist facts and research methods); 2 Master’s Student (specific mechanisms, organisms and discoveries beyond standard introductory courses); 3 PhD Student (specialist graduate knowledge); 4 PhD Candidate (less commonly taught specialist facts); 5 Post-Doctoral Fellow (advanced cross-disciplinary research knowledge); 6 Biology Professor (genuinely challenging, uncommon but established facts even a biologist might not know outside their own discipline). Increase difficulty noticeably at EACH step, especially between levels 0 and 1 and between levels 1 and 2. Prefer classic short television-style trivia with interesting biological facts and plausible same-category distractors. Avoid easy stem cues and tautological options. Cover ecology, physiology, evolution, cell biology, zoology, microbiology, genetics, botany, biochemistry and other branches. Each has one unambiguous correct answer and three credible wrong answers of similar length. Short standalone stems. Return JSON object {"questions":[{"level":0,"category":"Ecology","question":"...","correct":"...","wrong":["...","...","..."],"fact":"short canonical tested fact"}]}. Avoid disputed facts, clues in stems, obscure ambiguous wording, and any fact already asked. Existing facts / questions: '+JSON.stringify(existing.map(q=>[q.fact,q.question,q.correct]));
+ const existing=[...bank,...retiredSeedBank,...extra,...legacy,...history];
+ const prompt=questionPrompt(existing);
  const schema={type:'object',additionalProperties:false,required:['questions'],properties:{questions:{type:'array',items:{type:'object',additionalProperties:false,required:['level','category','question','correct','wrong','fact'],properties:{level:{type:'integer'},category:{type:'string'},question:{type:'string'},correct:{type:'string'},wrong:{type:'array',items:{type:'string'}},fact:{type:'string'}}}}}};
  const r=await fetch('https://api.openai.com/v1/responses',{method:'POST',headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({model:QUESTION_MODEL,input:prompt+' Carefully verify every correct answer and distractor; make higher levels genuinely harder but keep all questions readable aloud. Treat paraphrases, reversed questions about the same fact, and previously used correct answers as duplicates. Never reuse them.',reasoning:{effort:'medium'},text:{format:{type:'json_schema',name:'biology_questions',strict:true,schema}},max_output_tokens:12000,store:false}),signal:AbortSignal.timeout(180000)});
  if(!r.ok)throw new Error('OpenAI request failed ('+r.status+').');
  const json=await r.json();if(json.status!=='completed')throw Error('Question generation did not complete.');
  const content=(json.output||[]).flatMap(o=>o.content||[]).filter(c=>c.type==='output_text').map(c=>c.text).join('');const rows=JSON.parse(content).questions;
  let added=0;
- for(const q of rows){if(!Number.isInteger(q.level)||q.level<0||q.level>6||![q.question,q.correct,q.category,q.fact,...(Array.isArray(q.wrong)?q.wrong:[])].every(x=>typeof x==='string'&&x.trim()&&x.length<260)||q.wrong?.length!==3||new Set([q.correct,...q.wrong].map(norm)).size!==4||known(q,history,true)||known(q,[...bank,...extra,...legacy]))continue;extra.push(q);added++}
+ for(const q of rows){if(!Number.isInteger(q.level)||q.level<0||q.level>6||![q.question,q.correct,q.category,q.fact,...(Array.isArray(q.wrong)?q.wrong:[])].every(x=>typeof x==='string'&&x.trim()&&x.length<260)||q.wrong?.length!==3||new Set([q.correct,...q.wrong].map(norm)).size!==4||known(q,history,true)||known(q,[...bank,...retiredSeedBank,...extra,...legacy]))continue;extra.push({...q,difficultyProfile:QUESTION_PROFILE});added++}
  save('questions-v2.json',extra);return {added};
  }finally{generation=false}
 }
 function ensurePool(force=false){
  if(!process.env.OPENAI_API_KEY||generation||!eligible().length||Date.now()<generateNextAt)return;
- const available=extra.filter(q=>!known(q,history,true));if(!force&&LEVELS.every((_,i)=>available.filter(q=>q.level===i).length>2))return;
+ const available=extra.filter(q=>isCurrentGeneratedQuestion(q)&&!known(q,history,true));if(!force&&LEVELS.every((_,i)=>available.filter(q=>q.level===i).length>2))return;
  generateNextAt=Date.now()+90000;
  generate().then(({added})=>{console.log('Question reserve replenished:',added);if(added)game.notice=''}).catch(e=>{console.error('Question generation:',e.message);generateNextAt=Date.now()+180000;});
 }
