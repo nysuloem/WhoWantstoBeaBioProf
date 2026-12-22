@@ -82,3 +82,41 @@ body:not(:has(.broadcast)) .player-options button.choice.correct:disabled{opacit
 .life-legend b{font-size:clamp(13px,1.25vw,23px)}
 .life-legend span,.life-legend small{font-size:clamp(10px,.95vw,17px)}
 @media(max-width:680px){.student-cast .faces:not(:has(.person:nth-child(5))) .person .avatar{width:32px}.student-cast .faces:not(:has(.person:nth-child(5))) .person .name{font-size:9px}.revealing .faces:not(:has(.person:nth-child(5))) .answer-result{font-size:10px}.revealing .faces:not(:has(.person:nth-child(5))) .lifeline-result{font-size:8px}}
+
+/* Angled, chamfered broadcast panels with a crisp blue outer edge.
+   A flat side bevel and cool navy inset give the Bio Prof graphics their own look. */
+.broadcast .prompt,.broadcast .stage-choice{
+  --cut:clamp(13px,2vw,38px);
+  --edge:2px;
+  --frame:linear-gradient(150deg,#b0d6ff 0%,#387dbd 40%,#23609d 70%,#87b6ef 100%);
+  --surface:linear-gradient(165deg,#15243e 0%,#080f20 65%,#0c1b32 100%);
+  position:relative;isolation:isolate;
+  border:0;border-radius:0;
+  clip-path:polygon(var(--cut) 0,calc(100% - var(--cut)) 0,100% 38%,100% 62%,calc(100% - var(--cut)) 100%,var(--cut) 100%,0 62%,0 38%);
+  background:var(--frame);
+  box-shadow:none;
+  color:#f7f9ff;
+}
+.broadcast .prompt::before,.broadcast .stage-choice::before{
+  content:"";position:absolute;inset:var(--edge);z-index:-1;
+  background:var(--surface);
+  clip-path:polygon(calc(var(--cut) - var(--edge)) 0,calc(100% - var(--cut) + var(--edge)) 0,100% 38%,100% 62%,calc(100% - var(--cut) + var(--edge)) 100%,calc(var(--cut) - var(--edge)) 100%,0 62%,0 38%);
+}
+.broadcast .prompt{--cut:clamp(18px,2.7vw,50px);padding:1.45vh calc(var(--cut) + 1vw);font-weight:600}
+.broadcast .stage-choice{padding:.85vh calc(var(--cut) + .35vw);font-weight:450;gap:.48em;min-width:0}
+.broadcast .stage-choice span:last-child{min-width:0;overflow-wrap:anywhere}
+.broadcast .stage-choice .letter{
+  display:inline;min-width:0;margin:0;padding:0;border:0;border-radius:0;
+  background:none;color:#ffdc68;font-size:1em;font-weight:700;flex-shrink:0;
+}
+.broadcast .stage-choice.correct{
+  --frame:linear-gradient(145deg,#a3efbd,#2b995d 60%,#84d9a7);
+  --surface:linear-gradient(160deg,#174d3e,#082d24);
+  border:0;background:var(--frame);
+}
+.broadcast .stage-choice.dim{opacity:.42}
+.player-options .choice .letter{background:none;padding:0;border:0;color:#ffdc68}
+@media(max-width:680px){
+  .broadcast .prompt{--cut:12px;padding:8px 16px}
+  .broadcast .stage-choice{--cut:8px;--edge:1px;padding:6px 11px;gap:.28em}
+}
