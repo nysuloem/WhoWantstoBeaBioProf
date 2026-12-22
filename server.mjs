@@ -59,6 +59,7 @@ function touchStage(auth,req){
  if(!stageLive()||stageLease===auth.token){stageLease=auth.token;stageSeenAt=Date.now()}
 }
 
+const completedDegree=lastCorrectLevel=>lastCorrectLevel>=4?'PhD':lastCorrectLevel>=2?'Master’s':lastCorrectLevel>=1?'Undergrad':'High School';
 const fresh=()=>({fifty:false,plagiarize:false,survey:false});
 const validPhoto=s=>typeof s==='string'&&s.length<220000&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s)?s:'';
 const publicPlayer=p=>({id:p.id,name:p.name,photo:p.photo?'/api/portrait?id='+p.id:'',status:p.status,answered:p.answer!==null});
@@ -70,7 +71,7 @@ function snapshot(p,auth=null){
  const q=game.q,reveal=game.phase==='reveal',questionRevealAt=game.phase==='reading'?game.phaseAt+LEAD_MS:null,shown=['reading','open','locked','reveal'].includes(game.phase)&&(questionRevealAt===null||Date.now()>=questionRevealAt);
  const stageView=!p&&auth?.role!=='professor';
  let state={serverTime:Date.now(),phaseAt:game.phaseAt,questionRevealAt,revealDisplayMs:game.revealDisplayMs,pageSize:PAGE_SIZE,pageMs:PAGE_MS,capacity:CAPACITY,answerDuration:ANSWER_MS,deadlineAt:game.deadlineAt,notice:game.notice,startsAt:game.lobbyStartAt,levels:LEVELS,cycle:game.cycle,level:game.level,phase:game.phase,sequence:game.sequence,question:q?{id:q.id,category:shown?q.category:'',question:shown?q.question:'',options:shown?q.options.slice(0,game.phase==='reading'?(game.revealedOptions||0):4):[],correct:reveal?q.correctIndex:undefined}:null,contestants:stageView?(reveal?game.lastPlayers:game.phase==='lobby'?eligible().map(publicPlayer):active().map(publicPlayer)):[],queued:[...players.values()].filter(p=>p.status==='queued').length,answered:reveal?game.lastPlayers.filter(p=>p.answered).length:active().filter(p=>p.answer!==null).length,hostPhoto:stageView&&game.hostPhoto?'/api/hostPortrait?v='+crypto.createHash('sha1').update(game.hostPhoto).digest('hex').slice(0,12):'',winners:stageView?game.winners:[],professorResult:reveal?{answer:game.hostAnswer,correct:game.hostAnswer===q.correctIndex}:undefined,hostAnswered:game.hostAnswer!==null};
- if(p)state.me={...publicPlayer(p),cycle:p.cycle,level:p.level,answer:p.answer,used:p.used,hidden:p.hidden,poll:p.roundLifelines.includes('survey')?counts(p.id):null,signature:p.signature||'',result:p.result||'',highestEducation:p.lastCorrectLevel>=0?LEVELS[p.lastCorrectLevel]:'High School',lastCorrectLevel:p.lastCorrectLevel,hostAvailable:game.hostAnswer!==null};
+ if(p)state.me={...publicPlayer(p),cycle:p.cycle,level:p.level,answer:p.answer,used:p.used,hidden:p.hidden,poll:p.roundLifelines.includes('survey')?counts(p.id):null,signature:p.signature||'',result:p.result||'',highestEducation:completedDegree(p.lastCorrectLevel),lastCorrectLevel:p.lastCorrectLevel,hostAvailable:game.hostAnswer!==null};
  if(auth?.role==='professor')Object.assign(state,{professor:true,hostAnswer:game.hostAnswer});
  if(auth?.role==='stage')Object.assign(state,{stageAuthorized:true,stageLeader:stageLive()&&stageLease===auth.token,hasKey:!!process.env.OPENAI_API_KEY,narrationOptions:game.phase==='reading'?q?.options:undefined,narrationQuestion:game.phase==='reading'?q?.question:undefined});
  return state;

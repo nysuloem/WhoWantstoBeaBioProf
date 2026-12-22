@@ -63,7 +63,7 @@ try{
   if(level!==2){const last=await post('hostAnswer',{questionId:id,index:(i+1)%4},prof);assert.equal(last.phase,'locked');assert.ok(last.deadlineAt-last.serverTime>100)}else{assert.equal((await get(stage)).phase,'open')}
   await waitFor(s=>s.phase==='locked'&&s.level===level,stage);
   await post('hostAnswer',{questionId:id,index:i},prof,400);
-  const round=await waitFor(s=>s.phase==='reveal'&&s.level===level,stage);assert.deepEqual(round.contestants.find(p=>p.name==='Alice').lifelines,[]);assert.equal((await get(a)).me.lastCorrectLevel,level);if(level===1){assert.equal((await get(c)).me.highestEducation,'High School');assert.equal((await get(d)).me.highestEducation,'Undergrad')}
+  const round=await waitFor(s=>s.phase==='reveal'&&s.level===level,stage);assert.deepEqual(round.contestants.find(p=>p.name==='Alice').lifelines,[]);assert.equal((await get(a)).me.lastCorrectLevel,level);assert.equal((await get(a)).me.highestEducation,['High School','Undergrad','Master’s','Master’s','PhD','PhD','PhD'][level]);if(level===1){assert.equal((await get(c)).me.highestEducation,'High School');assert.equal((await get(d)).me.highestEducation,'High School')}
  }
  assert.equal((await get(a)).me.status,'winner');
  assert.equal((await post('sign',{signature:'Alice'},a)).me.signature,'Alice');
