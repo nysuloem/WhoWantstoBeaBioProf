@@ -28,6 +28,7 @@ try{
  const oldEarly={level:0,category:'Test',question:'OLD SPECIALIST RESERVE',correct:'old reserve answer',wrong:['wrong 1','wrong 2','wrong 3'],fact:'old specialist fact'};
  fs.writeFileSync(path.join(dir,'questions-v2.json'),JSON.stringify([oldEarly]));
  await start();
+ await post('login',{pin:'wrong-password',role:'professor'},{},403);
  const prof=await signIn('professor'),stage=await signIn('stage');await get(stage);
  assert.equal((await get(prof)).professor,true);await post('stageSession',{}, {},403);const delegated=await post('stageSession',{},prof);assert.equal((await get({'x-host-token':delegated.token})).stageAuthorized,true);assert.equal((await get({'x-host-token':delegated.token})).professor,undefined);assert.deepEqual((await get()).levels,['Undergrad','Undergrad Thesis Student','Master’s Student','PhD Student','PhD Candidate','Post-Doctoral Fellow','Biology Professor']);
  await sleep(220);assert.equal((await get()).phase,'lobby');assert.equal((await get()).level,0);
@@ -80,6 +81,8 @@ try{
  assert.equal((await get()).level,0);
  await sleep(250);assert.equal((await get()).phase,'lobby');
  const qr=await fetch(base+'/api/qr');assert.equal(qr.status,200);assert.equal(qr.headers.get('content-type'),'image/png');
+ const duo=await fetch(base+'/host-and-professor.webp');assert.equal(duo.status,200);assert.equal(duo.headers.get('content-type'),'image/webp');assert.deepEqual(Buffer.from(await duo.arrayBuffer()),Buffer.from(fs.readFileSync('public/host-and-professor.b64','utf8'),'base64'));
+ const app=await (await fetch(base+'/app.js')).text();assert.match(app,/href="\/professor">Join as Dr. Jason Brown/);assert.match(app,/Host password/);assert.match(app,/host-and-professor.webp/);
  const sound=await fetch(base+'/answer-reveal.mp3');assert.equal(sound.status,200);assert.equal(sound.headers.get('content-type'),'audio/mpeg');assert.deepEqual(Buffer.from(await sound.arrayBuffer()),Buffer.from(fs.readFileSync('public/answer-reveal.b64','utf8'),'base64'));
  await stop();await start({TEST_PRESENCE_MS:'700'});const archive=await (await fetch(base+'/api/health')).json();assert.equal(archive.retiredQuestions,JSON.parse(fs.readFileSync(path.join(dir,'history.json'))).length);assert.ok(archive.retiredQuestions>=7);
  const last=await player('Disconnect tester');const next=await waitFor(s=>s.phase==='reading'&&!!s.question?.question,last);
