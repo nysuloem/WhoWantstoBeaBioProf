@@ -27,3 +27,11 @@ body:not(:has(.broadcast)) button:not(.primary):not(.gold):not(.danger),body:not
 body:not(:has(.broadcast)) .choice.selected{background:#624a22;border-color:#e7c67d}
 body:not(:has(.broadcast)) .choice.correct{background:#164a36;border-color:#83e1a5}
 body:not(:has(.broadcast)) .brand .seal{font-family:Georgia,serif;letter-spacing:-.08em;font-weight:bold;font-size:22px}
+
+/* Supplied Biology Prof event logo. Preserve the original transparency and aspect ratio. */
+.game-logo{display:block;object-fit:contain;max-width:100%;height:auto}
+.brand:has(.game-logo){justify-content:center}
+.brand .game-logo{width:clamp(96px,12vw,144px);max-height:132px}
+.broadcast-head .show-logo{display:flex;justify-content:center;align-items:center}
+.broadcast-head .game-logo{height:clamp(65px,17vh,170px);width:auto;max-width:100%;filter:drop-shadow(0 5px 14px #000b)}
+@media(max-width:680px){.broadcast-head .game-logo{height:clamp(52px,13vh,90px)}.brand .game-logo{width:104px}}
