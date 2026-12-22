@@ -39,3 +39,7 @@ body:not(:has(.broadcast)) .brand .seal{font-family:Georgia,serif;letter-spacing
 .leave-game{display:block;margin:14px auto 0;background:transparent!important;border-color:transparent!important;color:#a5b5cc;font-size:13px;text-decoration:underline;padding:8px}
 body:not(:has(.broadcast)) .player-options button.choice.selected:disabled{opacity:1;background:#624a22;border-color:#e7c67d;color:#fff}
 body:not(:has(.broadcast)) .player-options button.choice.correct:disabled{opacity:1;background:#164a36;border-color:#83e1a5;color:#fff}
+
+.broadcast-side .qrblock{display:flex;text-decoration:none;align-items:center}
+.broadcast-side .qrblock img{height:clamp(100px,18vh,200px);image-rendering:pixelated}
+@media(max-width:680px){.broadcast-side .qrblock img{height:clamp(62px,13vh,90px)}}

@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import QRCode from 'qrcode';
+import {studentJoinURL} from './join-url.mjs';
 import {bank} from './questions.mjs';
 import {generateNarration,VOICE_MODEL} from './narration.mjs';
 const ROOT=path.dirname(fileURLToPath(import.meta.url)), DIR=process.env.DATA_DIR||path.join(ROOT,'data');
@@ -158,7 +159,7 @@ const server=http.createServer(async(req,res)=>{try{
   const wav=await narrationCache.promise;res.writeHead(200,{'Content-Type':'audio/wav','Content-Length':wav.length,'Cache-Control':'no-store'});return res.end(wav);
  }
  if(req.method==='GET'&&url.pathname==='/api/state')return send(res,snapshot(p,auth));
- if(req.method==='GET'&&url.pathname==='/api/qr'){const base=process.env.PUBLIC_URL||((req.headers['x-forwarded-proto']||'http')+'://'+(req.headers['x-forwarded-host']||req.headers.host));const target=new URL('/play',base).href;res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-store'});return res.end(await QRCode.toBuffer(target,{width:300,margin:2,errorCorrectionLevel:'M'}))}
+ if(req.method==='GET'&&url.pathname==='/api/qr'){const target=studentJoinURL(process.env,req.headers);const png=await QRCode.toBuffer(target,{width:420,margin:4,errorCorrectionLevel:'M'});res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'public, max-age=300'});return res.end(png)}
  if(req.method==='POST'&&url.pathname.startsWith('/api/')){
  const b=await body(req),action=url.pathname.slice(5);tick();
  if(action==='login'){if(process.env.OPENAI_API_KEY&&(!process.env.HOST_PIN||pin==='demo'))bad('Set a private HOST_PIN before using the OpenAI API key.',503);if(b.pin!==pin)bad('Incorrect Professor PIN.',403);const t=token(),role=b.role==='stage'?'stage':'professor';sessions.set(t,{role,token:t});return send(res,{token:t,role})}
