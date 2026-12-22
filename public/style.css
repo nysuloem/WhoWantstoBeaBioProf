@@ -120,3 +120,22 @@ body:not(:has(.broadcast)) .player-options button.choice.correct:disabled{opacit
   .broadcast .prompt{--cut:12px;padding:8px 16px}
   .broadcast .stage-choice{--cut:8px;--edge:1px;padding:6px 11px;gap:.28em}
 }
+/* Secure, steady phone answer controls and a clearly labelled virtual host. */
+.join-lifelines{display:grid;gap:8px;padding:14px;background:#0b1b30;border:1px solid #345b85;border-radius:10px;font-size:14px}
+.join-lifelines h3{color:#ffdc68;font-size:16px}
+.join-lifelines p{line-height:1.35}.join-lifelines b{color:#f7d681}
+.phone-clock{height:62px;display:grid;place-items:center}
+.phone-clock.waiting-clock{opacity:.52}
+.phone-question .eyebrow,.professor-question .eyebrow{min-height:2.6em;line-height:1.3}
+.confirm-backdrop{position:fixed;inset:0;z-index:15;background:#030b19bd;display:grid;place-items:center;padding:20px;backdrop-filter:blur(5px)}
+.final-confirm{width:min(100%,420px);padding:24px;display:grid;gap:16px;border:1px solid #77bdff;border-radius:16px;background:#122743;box-shadow:0 20px 70px #000b}
+.final-confirm h2{font-size:25px;text-align:center}.final-confirm p{font-size:19px;text-align:center}.final-confirm p b{color:#ffdc68}
+.confirm-buttons{display:grid;grid-template-columns:1fr 1fr;gap:10px}.confirm-buttons button{min-height:52px}
+.education-result{padding:16px;text-align:center;background:#0a1930;border:1px solid #638bc1;border-radius:10px}.education-result h2{color:#ffdc68;margin-top:6px}
+.broadcast-head{gap:clamp(12px,2.1vw,40px)}
+.virtual-host{margin:0;display:flex;align-items:center;gap:clamp(6px,.9vw,18px)}
+.virtual-host img{height:clamp(64px,17vh,170px);width:auto;aspect-ratio:487/540;object-fit:cover;border:1px solid #8aacdc;border-radius:9px}
+.virtual-host figcaption{color:#eef4ff;line-height:1.25;font-size:clamp(11px,1.35vw,25px);font-weight:650;text-shadow:0 2px 5px #000}
+@media(max-width:680px){.virtual-host{gap:4px}.virtual-host img{height:52px}.virtual-host figcaption{font-size:9px}.broadcast-head{gap:6px}}
+
+.phone-question,.professor-question{overflow-anchor:none}

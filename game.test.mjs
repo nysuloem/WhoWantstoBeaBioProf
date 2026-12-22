@@ -50,7 +50,7 @@ try{
  assert.deepEqual(results.contestants.find(p=>p.name==='Alice').lifelines,['survey','fifty','plagiarize']);
  assert.equal(results.contestants.find(p=>p.name==='Alice').answer,correct);assert.equal(results.contestants.find(p=>p.name==='Bob').answer,wrong);
  assert.equal(results.professorResult.answer,correct);assert.equal((await get(a)).contestants.length,0);
- assert.equal((await get(b)).me.status,'dismissed');
+ assert.equal((await get(b)).me.status,'dismissed');assert.equal((await get(b)).me.highestEducation,'Undergrad');
  await post('rejoin',{},b);assert.equal((await get(b)).me.cycle,2);assert.equal((await get(b)).me.level,0);
  for(let level=1;level<=6;level++){
   state=await waitFor(s=>s.phase==='reading'&&s.level===level,stage);await get(a);await get(b);
@@ -75,7 +75,7 @@ try{
  assert.equal((await get()).level,0);
  await sleep(250);assert.equal((await get()).phase,'lobby');
  const qr=await fetch(base+'/api/qr');assert.equal(qr.status,200);assert.equal(qr.headers.get('content-type'),'image/png');
- await stop();await start({TEST_PRESENCE_MS:'700'});
+ await stop();await start({TEST_PRESENCE_MS:'700'});const archive=await (await fetch(base+'/api/health')).json();assert.equal(archive.retiredQuestions,JSON.parse(fs.readFileSync(path.join(dir,'history.json'))).length);assert.ok(archive.retiredQuestions>=7);
  const last=await player('Disconnect tester');const next=await waitFor(s=>s.phase==='reading',last);
  assert.ok(!history.some(q=>q.question===next.question.question));
  // No stage connected: intro fallback opens and progresses without a producer.
