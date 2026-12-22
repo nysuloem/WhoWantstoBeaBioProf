@@ -18,10 +18,11 @@ const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=crypto.randomIn
 let history=read('history.json',[]), extra=read('questions.json',[]), generation=false;
 const duration=(key,def)=>process.env.NODE_ENV==='test'&&Number(process.env[key])>0?Number(process.env[key]):def;
 const ANSWER_MS=duration('TEST_ANSWER_MS',30000), LOCK_MS=duration('TEST_LOCK_MS',1400), REVEAL_MS=duration('TEST_REVEAL_MS',5500), WIN_MS=duration('TEST_WIN_MS',10000), JOIN_MS=duration('TEST_JOIN_MS',6000), PRESENCE_MS=duration('TEST_PRESENCE_MS',30000), STAGE_TTL=duration('TEST_STAGE_TTL',8000), INTRO_MAX=duration('TEST_INTRO_MAX',115000);
+const CAPACITY=1000, PAGE_SIZE=12, PAGE_MS=duration('TEST_REVEAL_MS',4000);
 const QUESTION_MODEL=process.env.OPENAI_MODEL||'gpt-6.2-sol';
 let narrationCache=null,stageLease=null,stageSeenAt=0,generateNextAt=0;
 let advancing=false;
-let game={deadlineAt:null,phaseAt:Date.now(),cycle:1,level:0,phase:'lobby',q:null,hostAnswer:null,hostPhoto:read('professor-photo.json',''),sequence:0,winners:[],lastPlayers:[],notice:'',lobbyStartAt:null,readingFallbackAt:null};
+let game={deadlineAt:null,phaseAt:Date.now(),cycle:1,level:0,phase:'lobby',q:null,hostAnswer:null,hostPhoto:read('professor-photo.json',''),sequence:0,winners:[],lastPlayers:[],notice:'',lobbyStartAt:null,readingFallbackAt:null,revealedOptions:0};
 const known=(q,rows)=>rows.some(r=>norm(q.question)===norm(r.question)||norm(q.fact)===norm(r.fact)|| (norm(q.correct)===norm(r.correct)&&similar(q.question,r.question)>.48));
 function similar(a,b){const x=new Set(norm(a).split(' ').filter(w=>w.length>3)),y=new Set(norm(b).split(' ').filter(w=>w.length>3));return [...x].filter(w=>y.has(w)).length/Math.max(1,new Set([...x,...y]).size)}
 const pool=()=>[...bank,...extra].filter(q=>!known(q,history));
@@ -37,11 +38,11 @@ function phase(name){game.phase=name;game.phaseAt=Date.now()}
 function resetLobby(){
  const nextCycle=game.phase==='lobby'?game.cycle:game.cycle+1;
  for(const p of eligible()){if(p.status==='queued'){p.cycle=nextCycle;p.level=0}}
- Object.assign(game,{cycle:nextCycle,level:0,phase:'lobby',phaseAt:Date.now(),q:null,deadlineAt:null,hostAnswer:null,winners:[],lastPlayers:[],lobbyStartAt:null,notice:'',readingFallbackAt:null});narrationCache=null;
+ Object.assign(game,{cycle:nextCycle,level:0,phase:'lobby',phaseAt:Date.now(),q:null,deadlineAt:null,hostAnswer:null,winners:[],lastPlayers:[],lobbyStartAt:null,notice:'',readingFallbackAt:null,revealedOptions:0});narrationCache=null;
 }
 function expirePlayers(){
  const now=Date.now();
- for(const p of eligible())if(now-p.lastSeen>PRESENCE_MS){p.status='left';p.result='left'}
+ for(const [t,p] of players){if(['active','queued'].includes(p.status)&&now-p.lastSeen>PRESENCE_MS){p.status='left';p.result='left'}else if(!['active','queued'].includes(p.status)&&now-p.lastSeen>86400000)players.delete(t)}
 }
 function touchStage(auth,req){
  if(auth?.role!=='stage'||req.headers['x-stage-ready']!=='1')return;
@@ -50,16 +51,18 @@ function touchStage(auth,req){
 
 const fresh=()=>({fifty:false,plagiarize:false,survey:false});
 const validPhoto=s=>typeof s==='string'&&s.length<220000&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s)?s:'';
-const publicPlayer=p=>({id:p.id,name:p.name,photo:p.photo,status:p.status,answered:p.answer!==null});
+const publicPlayer=p=>({id:p.id,name:p.name,photo:p.photo?'/api/portrait?id='+p.id:'',status:p.status,answered:p.answer!==null});
+const resultPlayer=p=>({...publicPlayer(p),answer:p.answer,lifelines:[...p.roundLifelines],correct:p.answer===game.q.correctIndex});
 function active(){return [...players.values()].filter(p=>p.status==='active')}
 function counts(except){const a=[0,0,0,0];for(const p of active())if(p.id!==except&&Number.isInteger(p.answer))a[p.answer]++;return a}
 function snapshot(p,auth=null){
  tick();
  const q=game.q,reveal=game.phase==='reveal',shown=['reading','open','locked','reveal'].includes(game.phase);
- let state={serverTime:Date.now(),answerDuration:ANSWER_MS,deadlineAt:game.deadlineAt,notice:game.notice,startsAt:game.lobbyStartAt,levels:LEVELS,cycle:game.cycle,level:game.level,phase:game.phase,sequence:game.sequence,question:q?{id:q.id,category:q.category,question:q.question,options:shown?q.options:[],correct:reveal?q.correctIndex:undefined}:null,contestants:reveal?game.lastPlayers:game.phase==='lobby'?eligible().map(publicPlayer):active().map(publicPlayer),queued:[...players.values()].filter(p=>p.status==='queued').length,answered:reveal?game.lastPlayers.filter(p=>p.answered).length:active().filter(p=>p.answer!==null).length,hostPhoto:game.hostPhoto,winners:game.winners,hostAnswered:game.hostAnswer!==null};
- if(p)state.me={...publicPlayer(p),cycle:p.cycle,level:p.level,answer:p.answer,used:p.used,hidden:p.hidden,poll:p.used.survey?counts(p.id):null,signature:p.signature||'',result:p.result||'',hostAvailable:game.hostAnswer!==null};
+ const stageView=!p&&auth?.role!=='professor';
+ let state={serverTime:Date.now(),phaseAt:game.phaseAt,revealDisplayMs:game.revealDisplayMs,pageSize:PAGE_SIZE,pageMs:PAGE_MS,capacity:CAPACITY,answerDuration:ANSWER_MS,deadlineAt:game.deadlineAt,notice:game.notice,startsAt:game.lobbyStartAt,levels:LEVELS,cycle:game.cycle,level:game.level,phase:game.phase,sequence:game.sequence,question:q?{id:q.id,category:q.category,question:q.question,options:shown?q.options.slice(0,game.phase==='reading'?(game.revealedOptions||0):4):[],correct:reveal?q.correctIndex:undefined}:null,contestants:stageView?(reveal?game.lastPlayers:game.phase==='lobby'?eligible().map(publicPlayer):active().map(publicPlayer)):[],queued:[...players.values()].filter(p=>p.status==='queued').length,answered:reveal?game.lastPlayers.filter(p=>p.answered).length:active().filter(p=>p.answer!==null).length,hostPhoto:stageView&&game.hostPhoto?'/api/hostPortrait?v='+crypto.createHash('sha1').update(game.hostPhoto).digest('hex').slice(0,12):'',winners:stageView?game.winners:[],professorResult:reveal?{answer:game.hostAnswer,correct:game.hostAnswer===q.correctIndex}:undefined,hostAnswered:game.hostAnswer!==null};
+ if(p)state.me={...publicPlayer(p),cycle:p.cycle,level:p.level,answer:p.answer,used:p.used,hidden:p.hidden,poll:p.roundLifelines.includes('survey')?counts(p.id):null,signature:p.signature||'',result:p.result||'',hostAvailable:game.hostAnswer!==null};
  if(auth?.role==='professor')Object.assign(state,{professor:true,hostAnswer:game.hostAnswer});
- if(auth?.role==='stage')Object.assign(state,{stageAuthorized:true,stageLeader:stageLive()&&stageLease===auth.token,hasKey:!!process.env.OPENAI_API_KEY});
+ if(auth?.role==='stage')Object.assign(state,{stageAuthorized:true,stageLeader:stageLive()&&stageLease===auth.token,hasKey:!!process.env.OPENAI_API_KEY,narrationOptions:game.phase==='reading'?q?.options:undefined});
  return state;
 }
 function bad(message,status=400){throw Object.assign(new Error(message),{status})}
@@ -69,14 +72,14 @@ function prepare(){
  const q=shuffle(candidates)[0],options=shuffle([q.correct,...q.wrong]);
  history.push(q);save('history.json',history);
  narrationCache=null;
- Object.assign(game,{...slot,phase:'reading',phaseAt:Date.now(),deadlineAt:null,q:{...q,id:token(),options,correctIndex:options.indexOf(q.correct)},hostAnswer:null,sequence:game.sequence+1,winners:[],lastPlayers:[],notice:'',lobbyStartAt:null,readingFallbackAt:null});
- for(const p of players.values())if(p.status==='queued'&&p.cycle===slot.cycle&&p.level===slot.level){p.status='active';p.answer=null;p.hidden=[];p.result=''}
+ Object.assign(game,{...slot,phase:'reading',phaseAt:Date.now(),deadlineAt:null,q:{...q,id:token(),options,correctIndex:options.indexOf(q.correct)},hostAnswer:null,sequence:game.sequence+1,winners:[],lastPlayers:[],notice:'',lobbyStartAt:null,readingFallbackAt:null,revealedOptions:0});
+ for(const p of players.values())if(p.status==='queued'&&p.cycle===slot.cycle&&p.level===slot.level){p.status='active';p.answer=null;p.hidden=[];p.roundLifelines=[];p.result=''}
  ensurePool();return true;
 }
 function lockExpired(){if(game.phase==='open'&&game.deadlineAt!==null&&Date.now()>=game.deadlineAt)phase('locked')}
 function startAnswers(id){
  if(game.phase!=='reading'||id!==game.q?.id)bad('This question is no longer waiting for narration.');
- phase('open');game.deadlineAt=Date.now()+ANSWER_MS;game.readingFallbackAt=null;
+ game.revealedOptions=4;phase('open');game.deadlineAt=Date.now()+ANSWER_MS;game.readingFallbackAt=null;
 }
 function tick(){
  if(advancing)return;advancing=true;
@@ -84,7 +87,7 @@ function tick(){
   expirePlayers();
   const now=Date.now(),joined=eligible();
   if(!joined.length){
-   if(game.phase==='reveal'&&now-game.phaseAt<(game.winners.length?WIN_MS:REVEAL_MS))return;
+   if(game.phase==='reveal'&&now-game.phaseAt<game.revealDuration)return;
    if(game.phase!=='lobby'||game.lobbyStartAt!==null)resetLobby();
    return;
   }
@@ -95,12 +98,18 @@ function tick(){
   }
   if(game.phase==='reading'){
    const elapsed=now-game.phaseAt;
+   if(!stageLive()||game.readingFallbackAt!==null){
+    const total=game.readingFallbackAt!==null?Math.max(1,game.readingFallbackAt-game.phaseAt):readingEstimate(game.q);
+    const lines=[game.q.question,...game.q.options].map(t=>Math.max(2,t.split(/\s+/).length+2));
+    let cursor=0;const words=lines.reduce((a,b)=>a+b,0);
+    for(let i=0;i<4;i++){cursor+=lines[i];if(elapsed>=total*cursor/words)game.revealedOptions=Math.max(game.revealedOptions||0,i+1)}
+   }
    if(elapsed>=INTRO_MAX||game.readingFallbackAt!==null&&now>=game.readingFallbackAt||!stageLive()&&elapsed>=readingEstimate(game.q))startAnswers(game.q.id);
    return;
   }
   if(game.phase==='open')lockExpired();
   if(game.phase==='locked'&&now-game.phaseAt>=LOCK_MS){reveal();return}
-  if(game.phase==='reveal'&&now-game.phaseAt>=(game.winners.length?WIN_MS:REVEAL_MS)){
+  if(game.phase==='reveal'&&now-game.phaseAt>=game.revealDuration){
    const slot=nextSlot();
    if(joined.some(p=>p.status==='queued'&&p.cycle===slot.cycle&&p.level===slot.level))prepare();
    else resetLobby(); // reapplicants waiting for High School need not watch an empty ladder.
@@ -112,7 +121,7 @@ setInterval(tick, duration('TEST_TICK_MS',200)).unref();
 function reveal(){
  lockExpired();
  if(game.phase!=='locked')bad('Lock responses before revealing.');
- const next=nextSlot();game.lastPlayers=active().map(publicPlayer);game.winners=[];
+ const next=nextSlot();game.lastPlayers=active().map(resultPlayer);game.winners=[];
  for(const p of active()){
   const correct=p.answer===game.q.correctIndex;
   p.result=correct?'correct':p.answer===null?'missed':'incorrect';
@@ -120,7 +129,7 @@ function reveal(){
   else if(game.level===6){p.status='winner';game.winners.push(publicPlayer(p));}
   else{p.status='queued';Object.assign(p,next);}
  }
- phase('reveal');
+ game.revealDisplayMs=Math.max(REVEAL_MS,Math.ceil(game.lastPlayers.length/PAGE_SIZE)*PAGE_MS);game.revealDuration=game.revealDisplayMs+(game.winners.length?Math.max(WIN_MS,Math.ceil(game.winners.length/PAGE_SIZE)*PAGE_MS):0);phase('reveal');
 }
 function requireQuestion(p,b){tick();if(!p||p.status!=='active'||game.phase!=='open'||b.questionId!==game.q?.id||p.answer!==null)bad('You cannot answer this question now.');}
 async function generate(){
@@ -155,8 +164,18 @@ const server=http.createServer(async(req,res)=>{try{
  if(req.method==='GET'&&url.pathname==='/api/narration'){
   if(auth?.role!=='stage'||stageLease!==auth.token||!stageLive())bad('Active stage authorization required.',403);
   if(game.phase!=='reading'||url.searchParams.get('id')!==game.q?.id)bad('Question is no longer being introduced.');
-  const q=game.q;if(!narrationCache||narrationCache.id!==q.id){const holder={id:q.id,promise:generateNarration(q)};narrationCache=holder;holder.promise.catch(()=>{if(narrationCache===holder)narrationCache=null})}
-  const wav=await narrationCache.promise;res.writeHead(200,{'Content-Type':'audio/wav','Content-Length':wav.length,'Cache-Control':'no-store'});return res.end(wav);
+  const q=game.q,part=Number(url.searchParams.get('part')??0);
+  if(!Number.isInteger(part)||part<0||part>4)bad('Invalid narration part.');
+  if(!narrationCache||narrationCache.id!==q.id)narrationCache={id:q.id,clips:new Map()};
+  const holder=narrationCache;
+  if(!holder.clips.has(part)){const promise=generateNarration(q,{part});holder.clips.set(part,promise);promise.catch(()=>holder.clips.delete(part))}
+  const wav=await holder.clips.get(part);res.writeHead(200,{'Content-Type':'audio/wav','Content-Length':wav.length,'Cache-Control':'no-store'});return res.end(wav);
+ }
+ if(req.method==='GET'&&['/api/portrait','/api/hostPortrait'].includes(url.pathname)){
+  const photo=url.pathname==='/api/hostPortrait'?game.hostPhoto:[...players.values()].find(x=>x.id===url.searchParams.get('id'))?.photo;
+  if(!photo)bad('Portrait unavailable.',404);
+  const [,format,data]=photo.match(/^data:image\/(jpeg|png|webp);base64,(.+)$/);const bytes=Buffer.from(data,'base64');
+  res.writeHead(200,{'Content-Type':'image/'+format,'Cache-Control':'private, max-age=3600','Content-Length':bytes.length});return res.end(bytes);
  }
  if(req.method==='GET'&&url.pathname==='/api/state')return send(res,snapshot(p,auth));
  if(req.method==='GET'&&url.pathname==='/api/qr'){const target=studentJoinURL(process.env,req.headers);const png=await QRCode.toBuffer(target,{width:420,margin:4,errorCorrectionLevel:'M'});res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'public, max-age=300'});return res.end(png)}
@@ -167,23 +186,27 @@ const server=http.createServer(async(req,res)=>{try{
   if(p&&p.status!=='left')bad('You already have a player session.');
   if(p&&p.status==='left')players.delete(req.headers['x-player-token']);
   const name=String(b.name||'').trim();if(!name||name.length>45)bad('Enter a name (up to 45 characters).');
-  if(players.size>=1000)bad('Player capacity reached.');
-  const t=token(),player={id:token().slice(0,10),name,photo:validPhoto(b.photo),status:'queued',...entrySlot(),lastSeen:Date.now(),answer:null,hidden:[],used:fresh()};players.set(t,player);return send(res,{token:t,state:snapshot(player)});
+  if(eligible().length>=CAPACITY)bad('Player capacity reached.');
+  const t=token(),player={id:token().slice(0,10),name,photo:validPhoto(b.photo),status:'queued',...entrySlot(),lastSeen:Date.now(),answer:null,hidden:[],roundLifelines:[],used:fresh()};players.set(t,player);return send(res,{token:t,state:snapshot(player)});
  }
  if(action==='rejoin'){
   if(!p||!['dismissed','winner','left'].includes(p.status))bad('You are already playing.');
+  if(eligible().length>=CAPACITY)bad('Player capacity reached.');
   const slot=p.status==='left'?entrySlot():{cycle:game.phase==='lobby'?game.cycle:game.cycle+1,level:0};
-  Object.assign(p,{status:'queued',...slot,lastSeen:Date.now(),answer:null,hidden:[],used:fresh(),result:'',signature:''});return send(res,snapshot(p))
+  Object.assign(p,{status:'queued',...slot,lastSeen:Date.now(),answer:null,hidden:[],roundLifelines:[],used:fresh(),result:'',signature:''});return send(res,snapshot(p))
  }
  if(action==='leave'){if(p){p.status='left';p.result='left';players.delete(req.headers['x-player-token'])}tick();return send(res,{ok:true})}
 
  if(action==='answer'){requireQuestion(p,b);if(!Number.isInteger(b.index)||b.index<0||b.index>3||p.hidden.includes(b.index))bad('Invalid answer.');p.answer=b.index;return send(res,snapshot(p))}
- if(action==='lifeline'){requireQuestion(p,b);if(!Object.hasOwn(p.used,b.kind)||p.used[b.kind])bad('Lifeline not available.');if(b.kind==='plagiarize'&&game.hostAnswer===null)bad('The professor has not submitted an answer yet.');p.used[b.kind]=true;if(b.kind==='fifty')p.hidden=shuffle([0,1,2,3].filter(i=>i!==game.q.correctIndex)).slice(0,2);if(b.kind==='plagiarize')p.answer=game.hostAnswer;return send(res,snapshot(p))}
+ if(action==='lifeline'){requireQuestion(p,b);if(!Object.hasOwn(p.used,b.kind)||p.used[b.kind])bad('Lifeline not available.');if(b.kind==='plagiarize'&&game.hostAnswer===null)bad('The professor has not submitted an answer yet.');p.used[b.kind]=true;p.roundLifelines.push(b.kind);if(b.kind==='fifty')p.hidden=shuffle([0,1,2,3].filter(i=>i!==game.q.correctIndex)).slice(0,2);if(b.kind==='plagiarize')p.answer=game.hostAnswer;return send(res,snapshot(p))}
  if(action==='sign'){if(p?.status!=='winner')bad('Appointment not available.');const name=String(b.signature||'').trim();if(!name||name.length>60)bad('Enter your signature.');p.signature=name;return send(res,snapshot(p))}
- if(action==='narrationDone'||action==='narrationFailed'){
+ if(['narrationDone','narrationFailed','narrationStep'].includes(action)){
   if(auth?.role!=='stage'||stageLease!==auth.token||!stageLive())bad('Active stage authorization required.',403);
   if(game.phase!=='reading'||b.questionId!==game.q?.id)bad('This question is no longer waiting for narration.');
-  if(action==='narrationDone')startAnswers(b.questionId);
+  if(action==='narrationStep'){
+   if(!Number.isInteger(b.part)||b.part<1||b.part>4||b.part>(game.revealedOptions||0)+1)bad('Reveal answer options in order.');
+   game.revealedOptions=Math.max(game.revealedOptions||0,b.part);
+  }else if(action==='narrationDone'){if(game.revealedOptions!==4)bad('Reveal all four options first.');startAnswers(b.questionId);}
   else game.readingFallbackAt=Math.max(Date.now()+duration('TEST_FALLBACK_MS',3500),game.phaseAt+readingEstimate(game.q));
   return send(res,snapshot(null,auth));
  }

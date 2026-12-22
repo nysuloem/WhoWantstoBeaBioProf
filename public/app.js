@@ -10,6 +10,9 @@ function setToken(t){credential=t;localStorage.setItem(key,t)}
 function render(html){if(html===lastMarkup)return;lastMarkup=html;app.innerHTML=html}
 const brand=()=>'<div class="brand"><img class="game-logo" src="/logo.webp" alt="Who Wants to Be a Biology Prof?"></div>';
 const avatar=(p)=>p.photo?'<img class="avatar" src="'+esc(p.photo)+'" alt="">':'<div class="avatar">'+esc(p.name.split(/\s+/).map(n=>n[0]).slice(0,2).join('').toUpperCase())+'</div>';
+const LIFE_LABELS={fifty:'50:50',plagiarize:'Plagiarize',survey:'Survey'};
+const resultBadge=p=>'<div class="answer-result '+(p.correct?'right':'wrong')+'">'+(p.answer===null?'No answer':String.fromCharCode(65+p.answer))+' '+(p.correct?'✓':'✕')+'</div>'+((p.lifelines||[]).length?'<div class="lifeline-result">'+p.lifelines.map(k=>esc(LIFE_LABELS[k])).join(' · ')+'</div>':'');
+const resultPerson=p=>'<div class="person result-person">'+avatar(p)+'<span class="name">'+esc(p.name)+'</span>'+resultBadge(p)+'</div>';
 const person=p=>'<div class="person">'+avatar(p)+'<span class="name">'+esc(p.name)+(p.answered?' ✓':'')+'</span></div>';
 const phaseLabel={lobby:'Waiting to begin',reading:'Question introduction',open:'Answer now',locked:'Answers locked',reveal:'Answer revealed'};
 let clockOffset=0,lastNarration='',voiceAudio=null,voiceURL='',voiceReading=false,voicePlaying=false,voiceAttempt=0,voiceAbort=null;
@@ -26,36 +29,46 @@ function clearVoice(){
  if('speechSynthesis' in window)window.speechSynthesis.cancel();
  voiceReading=false;
 }
-async function speakBrowser(q){
+async function speakBrowser(text){
  if(!('speechSynthesis' in window))throw Error('No browser voice available.');
  return new Promise((resolve,reject)=>{
-  const text=[q.question,...q.options.map((v,i)=>String.fromCharCode(65+i)+'. '+v)].join('. ');
   const u=new SpeechSynthesisUtterance(text);u.rate=.94;u.lang='en-CA';u.onend=resolve;u.onerror=()=>reject(Error('Browser narration stopped.'));
   window.speechSynthesis.speak(u);
  });
 }
 async function narrateIfReady(s){
  if(s.phase!=='reading'){if(voiceReading)clearVoice();return}
- if(!s.stageLeader||!audioEnabled()){if(voiceReading)clearVoice();return}if(!s.question||lastNarration===s.question.id)return;
- const q=s.question;lastNarration=q.id;voiceReading=true;const attempt=++voiceAttempt;
- try{
-  if(s.hasKey){
+ if(!s.stageLeader||!audioEnabled()){if(voiceReading){clearVoice();lastNarration=''}return}
+ if(!s.question||lastNarration===s.question.id)return;
+ const q=s.question,lines=[q.question,...(s.narrationOptions||[]).map((v,i)=>String.fromCharCode(65+i)+'. '+v)];
+ if(lines.length!==5)return;
+ lastNarration=q.id;voiceReading=true;const attempt=++voiceAttempt;
+ const current=()=>attempt===voiceAttempt&&state?.question?.id===q.id&&state.phase==='reading'&&audioEnabled();
+ const clips=new Map();
+ function preload(part){if(part>4||!s.hasKey||clips.has(part))return;clips.set(part,fetch('/api/narration?id='+encodeURIComponent(q.id)+'&part='+part,{headers:headers(),cache:'no-store'}).then(r=>r.ok?r.blob():null).catch(()=>null))}
+ async function playClip(blob,text){
+  if(blob){
    try{
-    const response=await fetch('/api/narration?id='+encodeURIComponent(q.id),{headers:headers(),cache:'no-store'});
-    if(!response.ok)throw Error('OpenAI narration unavailable');
-    const blob=await response.blob();
-    if(attempt!==voiceAttempt||state?.question?.id!==q.id||state.phase!=='reading'||!audioEnabled())return;
-    voicePlaying=true;setAudioPhase('narrating');
     voiceURL=URL.createObjectURL(blob);voiceAudio=new Audio(voiceURL);
-    await new Promise((resolve,reject)=>{voiceAbort=()=>reject(Error('Narration interrupted'));voiceAudio.onended=resolve;voiceAudio.onerror=()=>reject(Error('Unable to play narration'));voiceAudio.play().catch(reject)});
-   }catch(err){
-    if(attempt!==voiceAttempt||state?.question?.id!==q.id||state.phase!=='reading'||!audioEnabled())return;
-    toast('AI narration unavailable; using the device voice.');
-    voicePlaying=true;setAudioPhase('narrating');await speakBrowser(q);
-   }
-  }else{voicePlaying=true;setAudioPhase('narrating');await speakBrowser(q)}
-  if(attempt===voiceAttempt&&state?.question?.id===q.id&&state.phase==='reading'&&audioEnabled()){await api('narrationDone',{questionId:q.id});await poll()}
- }catch(e){if(attempt===voiceAttempt){toast('Narration unavailable. The game will continue automatically.');try{await api('narrationFailed',{questionId:q.id})}catch{}}}
+    await new Promise((resolve,reject)=>{voiceAbort=()=>reject(Error('Narration interrupted'));voiceAudio.onended=resolve;voiceAudio.onerror=()=>reject(Error('Playback failed'));voiceAudio.play().catch(reject)});
+    return;
+   }catch(e){if(!current())throw e}
+   finally{voiceAbort=null;voiceAudio?.pause();voiceAudio=null;if(voiceURL)URL.revokeObjectURL(voiceURL);voiceURL=''}
+  }
+  if(current())await speakBrowser(text);
+ }
+ try{
+  const first=q.options.length?Math.min(4,q.options.length):0;
+  preload(first);preload(first+1);
+  for(let part=first;part<5;part++){
+   const blob=clips.has(part)?await clips.get(part):null;
+   if(!current())return;
+   preload(part+2);
+   if(part){const seq=++requestSerial;const next=await api('narrationStep',{questionId:q.id,part});if(!current())return;latestApplied=Math.max(latestApplied,seq);if(next.serverTime>=state.serverTime){state=next;stage(next)}}
+   voicePlaying=true;setAudioPhase('narrating');await playClip(blob,lines[part]);
+  }
+  if(current()){await api('narrationDone',{questionId:q.id});await poll()}
+ }catch(e){if(current()){toast('Narration unavailable. The game will continue automatically.');try{await api('narrationFailed',{questionId:q.id})}catch{}}}
  finally{if(attempt===voiceAttempt){clearVoice();lastMarkup='';if(state)stage(state)}}
 }
 function stage(s){
@@ -63,8 +76,11 @@ function stage(s){
  const q=s.question,reveal=s.phase==='reveal',options=q?.options||[],contestants=s.contestants;
  const timer=s.phase==='open'||s.phase==='locked';
  const ladder=s.levels.map((l,i)=>({l,i})).reverse().map(({l,i})=>'<div class="rung '+(i===s.level?'current':i<s.level?'past':'')+'"><span class="rung-number">'+(i+1)+'</span><span>'+esc(l)+'</span></div>').join('');
- const people=contestants.length?contestants.slice(0,24).map(person).join(''):'<span class="empty-cast">Scan to join</span>';
- render('<div class="stage broadcast"><div class="broadcast-main"><header class="broadcast-head"><div class="show-logo"><img class="game-logo" src="/logo.webp" alt="Who Wants to Be a Biology Prof?"></div></header><div class="broadcast-cast"><section class="student-cast"><div class="faces">'+people+(contestants.length>24?'<span class="empty-cast">+'+(contestants.length-24)+'</span>':'')+'</div></section><div class="timer-slot">'+(timer?timerMarkup(true):'')+'</div><section class="hostspot">'+(s.hostPhoto?'<img class="avatar" src="'+esc(s.hostPhoto)+'" alt="Jason Brown">':'<div class="avatar">JB</div>')+'<h2>Jason Brown</h2></section></div><div class="question-area"><div class="prompt">'+(q?esc(q.question):esc(s.notice||(s.startsAt?'The game is about to begin…':'Scan to join the game')))+'</div><div class="stage-options">'+[0,1,2,3].map(i=>'<div class="stage-choice '+(reveal?(i===q.correct?'correct':'dim'):'')+'"><span class="letter">'+String.fromCharCode(65+i)+'</span><span>'+esc(options[i]||'')+'</span></div>').join('')+'</div></div><footer class="broadcast-controls"><span class="stage-count">'+(s.phase==='open'?s.answered+' / '+contestants.length+' answered':'')+'</span><span class="voice-disclosure">AI host</span><button class="stage-sound" data-stage-audio>'+ (audioEnabled()?'Mute audio':'Enable audio')+'</button>'+'</footer></div><aside class="broadcast-side"><div class="ladder">'+ladder+'</div><a class="qrblock" href="/play" target="_blank" rel="noopener" aria-label="Open contestant sign-in"><img src="'+qrURL+'" alt="Scan this QR code to join the game"><span>SCAN TO JOIN</span></a></aside>'+(s.winners.length?'<div class="celebrate"><h1>Congratulations!</h1><div class="celebration-names">'+s.winners.slice(0,12).map(person).join('')+'</div><h2>Welcome, Professor'+(s.winners.length===1?'':'s')+'!</h2></div>':'')+'</div>');
+ const pageSize=s.pageSize||12,pageMs=s.pageMs||4000,elapsed=Math.max(0,Date.now()+clockOffset-s.phaseAt),pages=Math.max(1,Math.ceil(contestants.length/pageSize)),page=reveal?Math.min(pages-1,Math.floor(elapsed/pageMs)):Math.floor(elapsed/pageMs)%pages;
+ const people=contestants.length?contestants.slice(page*pageSize,(page+1)*pageSize).map(reveal?resultPerson:person).join(''):'<span class="empty-cast">Scan to join</span>';
+ const celebrate=reveal&&s.winners.length&&elapsed>=s.revealDisplayMs,winnerPage=celebrate?Math.min(Math.ceil(s.winners.length/pageSize)-1,Math.floor((elapsed-s.revealDisplayMs)/pageMs)):0;
+ const legend='<div class="life-legend"><div><b>50:50</b><span>Remove two wrong answers</span></div><div><b>Plagiarize</b><span>Copy Prof. Brown’s answer</span></div><div><b>Survey</b><span>See how others have answered</span></div><small>Each lifeline can be used once per game.</small></div>';
+ render('<div class="stage broadcast"><div class="broadcast-main"><header class="broadcast-head"><div class="show-logo"><img class="game-logo" src="/logo.webp" alt="Who Wants to Be a Biology Prof?"></div></header><div class="broadcast-cast '+(reveal?'revealing':'')+'"><section class="student-cast"><div class="faces">'+people+'</div>'+(pages>1?'<div class="cast-page">'+(page+1)+' / '+pages+' · '+contestants.length+' contestants</div>':'')+'</section><div class="timer-slot">'+(timer?timerMarkup(true):'')+'</div><section class="hostspot">'+(s.hostPhoto?'<img class="avatar" src="'+esc(s.hostPhoto)+'" alt="Jason Brown">':'<div class="avatar">JB</div>')+'<h2>Jason Brown</h2>'+(reveal&&s.professorResult?resultBadge(s.professorResult):'')+'</section></div><div class="question-area"><div class="prompt">'+(q?esc(q.question):esc(s.notice||(s.startsAt?'The game is about to begin…':'Scan to join the game')))+'</div><div class="stage-options">'+[0,1,2,3].map(i=>'<div class="stage-choice '+(reveal?(i===q.correct?'correct':'dim'):options[i]===undefined?'unrevealed':'')+'">'+(options[i]===undefined?'':'<span class="letter">'+String.fromCharCode(65+i)+'</span><span>'+esc(options[i])+'</span>')+'</div>').join('')+'</div></div><footer class="broadcast-controls"><span class="stage-count">'+(s.phase==='open'?s.answered+' / '+contestants.length+' answered':'')+'</span><span class="voice-disclosure">AI host</span><button class="stage-sound" data-stage-audio>'+ (audioEnabled()?'Mute audio':'Enable audio')+'</button>'+'</footer></div><aside class="broadcast-side">'+legend+'<div class="ladder">'+ladder+'</div><a class="qrblock" href="/play" target="_blank" rel="noopener" aria-label="Open contestant sign-in"><img src="'+qrURL+'" alt="Scan this QR code to join the game"><span>SCAN TO JOIN</span></a></aside>'+(celebrate?'<div class="celebrate"><h1>Congratulations!</h1><div class="celebration-names">'+s.winners.slice(winnerPage*pageSize,(winnerPage+1)*pageSize).map(person).join('')+'</div><h2>Welcome, Professor'+(s.winners.length===1?'':'s')+'!</h2></div>':'')+'</div>');
  updateCountdown();
  narrateIfReady(s);
 }
@@ -85,12 +101,12 @@ function play(s){const p=s.me;if(!p){join();return}
  else if(p.status==='dismissed')inside='<div class="panel"><div class="eyebrow">Academic standing</div><h1>We regret to inform you…</h1><p>'+esc(p.name)+', you are being asked to leave the program. '+(p.result==='missed'?'No answer was submitted.':'Your answer was incorrect.')+'</p><p>You may reapply and begin again at High School in the next academic journey.</p><button class="primary" data-action="rejoin">Reapply to High School</button></div>';
  else if(p.status==='queued')inside='<div class="panel"><div class="eyebrow">Admission confirmed</div><h1>'+esc(admission(p.level,p.name))+'</h1>'+(p.result==='correct'?'<p class="success">Correct answer! Congratulations on advancing.</p>':'')+'<div class="status">Waiting for '+esc(s.levels[p.level])+' · Cycle '+p.cycle+'</div></div>';
  else {const q=s.question,open=s.phase==='open',choices=q?.options||[], locked=p.answer!==null;
- inside='<div class="panel"><div class="eyebrow">'+esc(s.levels[s.level])+' · '+phaseLabel[s.phase]+'</div>'+(s.phase==='open'?timerMarkup():'')+'<h2>'+esc(q?.question||'Get ready!')+'</h2><div class="player-options">'+choices.map((o,i)=>'<button class="choice '+(p.hidden.includes(i)&&!locked?'hidden ':'')+(p.answer===i?'selected':'')+'" data-answer="'+i+'" '+(!open||locked||p.hidden.includes(i)?'disabled':'')+'><span class="letter">'+String.fromCharCode(65+i)+'</span>'+esc(o)+'</button>').join('')+'</div>'+(locked?'<div class="status">Answer locked. Waiting for the automatic reveal.</div>':s.phase==='reading'?'<div class="status">Listen to the question. The timer starts after the narration.</div>':'')+'<h3>Lifelines</h3><div class="life">'+[['fifty','50:50'],['plagiarize','Plagiarize'],['survey','Survey']].map(([k,l])=>'<button class="'+(p.used[k]?'used':'')+'" data-life="'+k+'" '+(!open||locked||p.used[k]||(k==='plagiarize'&&!p.hostAvailable)?'disabled':'')+'>'+l+'</button>').join('')+'</div>'+(p.poll?'<div class="poll"><small>Live survey of other contestants who have answered</small>'+p.poll.map((v,i)=>{const n=p.poll.reduce((a,b)=>a+b,0),pct=n?Math.round(100*v/n):0;return '<div class="pollrow"><b>'+String.fromCharCode(65+i)+'</b><div class="bar"><i style="width:'+pct+'%"></i></div><span>'+pct+'%</span></div>'}).join('')+'</div>':'')+'</div>';
+ inside='<div class="panel"><div class="eyebrow">'+esc(s.levels[s.level])+' · '+phaseLabel[s.phase]+'</div>'+'<h3>Lifelines</h3><div class="life">'+[['fifty','50:50'],['plagiarize','Plagiarize'],['survey','Survey']].map(([k,l])=>'<button class="'+(p.used[k]?'used':'')+'" data-life="'+k+'" '+(!open||locked||p.used[k]||(k==='plagiarize'&&!p.hostAvailable)?'disabled':'')+'>'+l+'</button>').join('')+'</div>'+(s.phase==='open'?timerMarkup():'')+'<h2>'+esc(q?.question||'Get ready!')+'</h2><div class="player-options">'+choices.map((o,i)=>'<button class="choice '+(p.hidden.includes(i)&&!locked?'hidden ':'')+(p.answer===i?'selected':'')+'" data-answer="'+i+'" '+(!open||locked||p.hidden.includes(i)?'disabled':'')+'><span class="letter">'+String.fromCharCode(65+i)+'</span>'+esc(o)+'</button>').join('')+'</div>'+(locked?'<div class="status">Answer locked. Waiting for the automatic reveal.</div>':s.phase==='reading'?'<div class="status">Listen to the question. The timer starts after the narration.</div>':'')+(p.poll?'<div class="poll"><small>Live survey of other contestants who have answered</small>'+p.poll.map((v,i)=>{const n=p.poll.reduce((a,b)=>a+b,0),pct=n?Math.round(100*v/n):0;return '<div class="pollrow"><b>'+String.fromCharCode(65+i)+'</b><div class="bar"><i style="width:'+pct+'%"></i></div><span>'+pct+'%</span></div>'}).join('')+'</div>':'')+'</div>';
  }
  render('<div class="shell">'+brand()+inside+'<button class="leave-game" data-action="leave">Leave game</button></div>');
 }
 function home(){render('<div class="home"><div class="panel">'+brand()+'<div class="eyebrow">UTSC · Biology Winter Expo</div><h1>Make your way to the faculty.</h1><a class="button primary" href="/play">Join as contestant</a><a class="button" href="/stage">Stage display</a><a class="button" href="/professor">Join as Prof. Brown</a></div></div>')}
-async function poll(){const seq=++requestSerial;try{const r=await fetch('/api/state',{headers:headers(),cache:'no-store'});if(!r.ok)throw new Error('Unable to connect');const s=await r.json();if(seq<latestApplied||busy)return;latestApplied=seq;state=s;clockOffset=s.serverTime-Date.now();updateCountdown();if(mode==='stage')stage(s);else if(mode==='professor'){if(credential&&s.professor)professor(s);else login()}else if(mode==='play')play(s);updateCountdown()}catch(e){if(!state)toast(e.message)}}
+async function poll(){const seq=++requestSerial;try{const r=await fetch('/api/state',{headers:headers(),cache:'no-store'});if(!r.ok)throw new Error('Unable to connect');const s=await r.json();if(seq<latestApplied||busy||(state&&s.serverTime<state.serverTime))return;latestApplied=seq;state=s;clockOffset=s.serverTime-Date.now();updateCountdown();if(mode==='stage')stage(s);else if(mode==='professor'){if(credential&&s.professor)professor(s);else login()}else if(mode==='play')play(s);updateCountdown()}catch(e){if(!state)toast(e.message)}}
 async function resize(file){if(!file)return ''; const bitmap=await createImageBitmap(file);const cv=document.createElement('canvas');cv.width=cv.height=256;const size=Math.min(bitmap.width,bitmap.height);cv.getContext('2d').drawImage(bitmap,(bitmap.width-size)/2,(bitmap.height-size)/2,size,size,0,0,256,256);bitmap.close();return cv.toDataURL('image/jpeg',.78)}
 document.addEventListener('change',async e=>{try{if(e.target.id==='selfie'){photo=await resize(e.target.files[0]);const preview=$('#photo-preview');preview.src=photo;preview.hidden=!photo}if(e.target.id==='hostphoto'){await api('hostPhoto',{photo:await resize(e.target.files[0])});await poll()}}catch(e){toast(e.message)}});
 document.addEventListener('submit',async e=>{e.preventDefault();if(busy)return;busy=true;try{const d=new FormData(e.target);if(e.target.id==='login'){setToken((await api('login',{pin:d.get('pin'),role:'professor'})).token)}if(e.target.id==='join'){setToken((await api('join',{name:d.get('name'),photo})).token)}if(e.target.id==='sign')await api('sign',{signature:d.get('signature')});}catch(e){toast(e.message)}finally{busy=false;await poll()}});

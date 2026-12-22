@@ -2,8 +2,8 @@ import WebSocket from 'ws';
 
 export const VOICE_MODEL=process.env.OPENAI_VOICE_MODEL||'gpt-realtime-2.1-mini';
 export const VOICE=process.env.OPENAI_VOICE||'cedar';
-export function narrationText(q){
- return [q.question,...q.options.map((o,i)=>String.fromCharCode(65+i)+'. '+o)].join('\n');
+export function narrationText(q,part){
+ const lines=[q.question,...q.options.map((o,i)=>String.fromCharCode(65+i)+'. '+o)];return part===undefined?lines.join('\n'):lines[part];
 }
 export function pcmWav(pcm){
  const h=Buffer.alloc(44);h.write('RIFF');h.writeUInt32LE(pcm.length+36,4);h.write('WAVE',8);
@@ -12,9 +12,9 @@ export function pcmWav(pcm){
  h.write('data',36);h.writeUInt32LE(pcm.length,40);return Buffer.concat([h,pcm]);
 }
 // Only public question text and shuffled options are sent. Never send the answer key.
-export async function generateNarration(q,{Socket=WebSocket,key=process.env.OPENAI_API_KEY}={}){
+export async function generateNarration(q,{Socket=WebSocket,key=process.env.OPENAI_API_KEY,part}={}){
  if(!key)throw Error('No OpenAI key configured.');
- const script=narrationText(q);
+ const script=narrationText(q,part);
  return new Promise((resolve,reject)=>{
   let ws,done=false,timeout,bytes=0;const chunks=[];
   function finish(err,buffer){if(done)return;done=true;clearTimeout(timeout);if(ws&&ws.readyState<2)ws.close();if(err)reject(err);else resolve(buffer)}

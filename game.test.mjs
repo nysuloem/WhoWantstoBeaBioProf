@@ -18,6 +18,7 @@ const get=async(h={})=>(await fetch(base+'/api/state',{headers:h})).json();
 const key=()=>JSON.parse(fs.readFileSync(path.join(dir,'history.json'))).at(-1).correct;
 const waitFor=async(predicate,h={},timeout=5000)=>{const end=Date.now()+timeout;let s;while(Date.now()<end){s=await get(h);if(predicate(s))return s;await sleep(25)}throw Error('Timed out: '+JSON.stringify({phase:s?.phase,level:s?.level,cycle:s?.cycle}))};
 const signIn=async(role)=>({'x-host-token':(await post('login',{pin:'testing',role})).token,...(role==='stage'?{'x-stage-ready':'1'}:{})});
+const introduce=async(id,stage)=>{for(let part=1;part<=4;part++){const s=await post('narrationStep',{questionId:id,part},stage);assert.equal(s.question.options.length,part);assert.equal(s.deadlineAt,null)}return post('narrationDone',{questionId:id},stage)};
 const player=async(name)=>({'x-player-token':(await post('join',{name})).token});
 
 test('automatic game, professor-only participation, stage narration, lifelines and cutoff, late arrivals, winner, reset, restart',async()=>{
@@ -30,12 +31,12 @@ try{
  const a=await player('Alice'),b=await player('Bob');
  let state=await waitFor(s=>s.phase==='reading'&&s.level===0,stage);
  const firstID=state.question.id;
- assert.equal(state.deadlineAt,null);assert.equal(state.question.options.length,4);
+ assert.equal(state.deadlineAt,null);assert.equal(state.question.options.length,0);assert.equal(state.narrationOptions.length,4);assert.equal((await get(a)).narrationOptions,undefined);await post('narrationStep',{questionId:firstID,part:2},stage,400);await post('narrationDone',{questionId:firstID},stage,400);
  await post('answer',{questionId:firstID,index:0},a,400);
  await post('hostAnswer',{questionId:firstID,index:0},prof,400);
  await post('narrationDone',{questionId:firstID},prof,403);
  const c=await player('Charlie');assert.equal((await get(c)).me.level,1);
- const opened=await post('narrationDone',{questionId:firstID},stage);assert.ok(opened.deadlineAt-opened.serverTime>800&&opened.deadlineAt-opened.serverTime<=900);
+ const opened=await introduce(firstID,stage);assert.ok(opened.deadlineAt-opened.serverTime>800&&opened.deadlineAt-opened.serverTime<=900);
  assert.equal((await get(a)).question.correct,undefined);
  const correct=opened.question.options.indexOf(key()),wrong=(correct+1)%4;
  await post('answer',{questionId:firstID,index:wrong},b);
@@ -45,21 +46,24 @@ try{
  await post('lifeline',{questionId:firstID,kind:'plagiarize'},a,400);
  await post('hostAnswer',{questionId:firstID,index:correct},prof);await post('lifeline',{questionId:firstID,kind:'plagiarize'},a);
  await post('answer',{questionId:firstID,index:wrong},a,400);
- await waitFor(s=>s.phase==='reveal'&&s.level===0,stage);
+ const results=await waitFor(s=>s.phase==='reveal'&&s.level===0,stage);
+ assert.deepEqual(results.contestants.find(p=>p.name==='Alice').lifelines,['survey','fifty','plagiarize']);
+ assert.equal(results.contestants.find(p=>p.name==='Alice').answer,correct);assert.equal(results.contestants.find(p=>p.name==='Bob').answer,wrong);
+ assert.equal(results.professorResult.answer,correct);assert.equal((await get(a)).contestants.length,0);
  assert.equal((await get(b)).me.status,'dismissed');
  await post('rejoin',{},b);assert.equal((await get(b)).me.cycle,2);assert.equal((await get(b)).me.level,0);
  for(let level=1;level<=6;level++){
   state=await waitFor(s=>s.phase==='reading'&&s.level===level,stage);await get(a);await get(b);
   const id=state.question.id;assert.notEqual(id,firstID);
-  const opened=await post('narrationDone',{questionId:id},stage),i=opened.question.options.indexOf(key());
-  assert.equal((await get(a)).me.used.fifty,true);
+  const opened=await introduce(id,stage),i=opened.question.options.indexOf(key());
+  assert.equal((await get(a)).me.used.fifty,true);assert.equal((await get(a)).me.poll,null);
   await post('answer',{questionId:id,index:i},a);
   if(level===1){assert.equal((await get(c)).me.status,'active');await post('answer',{questionId:id,index:(i+1)%4},c)}
   // Professor may answer every question without any admission or elimination.
   await post('hostAnswer',{questionId:id,index:(i+1)%4},prof);
   await waitFor(s=>s.phase==='locked'&&s.level===level,stage);
   await post('hostAnswer',{questionId:id,index:i},prof,400);
-  await waitFor(s=>s.phase==='reveal'&&s.level===level,stage);
+  const round=await waitFor(s=>s.phase==='reveal'&&s.level===level,stage);assert.deepEqual(round.contestants.find(p=>p.name==='Alice').lifelines,[]);
  }
  assert.equal((await get(a)).me.status,'winner');
  assert.equal((await post('sign',{signature:'Alice'},a)).me.signature,'Alice');

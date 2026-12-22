@@ -43,3 +43,32 @@ body:not(:has(.broadcast)) .player-options button.choice.correct:disabled{opacit
 .broadcast-side .qrblock{display:flex;text-decoration:none;align-items:center}
 .broadcast-side .qrblock img{height:clamp(100px,18vh,200px);image-rendering:pixelated}
 @media(max-width:680px){.broadcast-side .qrblock img{height:clamp(62px,13vh,90px)}}
+
+/* Progressive narration and per-question contestant results. */
+.broadcast .stage-choice.unrevealed{visibility:hidden}
+.broadcast-side{gap:1vh;padding-top:1vh}
+.life-legend{display:grid;gap:.65vh;padding:.6vh .2vw;color:#e9f2ff}
+.life-legend>div{display:grid;gap:.15vh}
+.life-legend b{font-size:clamp(11px,1.08vw,20px);color:#eed39b}
+.life-legend span,.life-legend small{font-size:clamp(9px,.78vw,15px);line-height:1.2;color:#cad9f1}
+.life-legend small{color:#a9b9d2}
+.broadcast-side .ladder{gap:.4vh}
+.broadcast-side .rung{padding:.65vh .3vw}
+.broadcast-side .qrblock img{height:clamp(82px,16vh,175px)}
+.student-cast .faces{grid-template-columns:repeat(4,minmax(0,1fr));gap:.5vh .45vw}
+.student-cast .person .avatar{width:min(5vw,7.5vh)}
+.student-cast .person .name{font-size:clamp(10px,1vw,18px)}
+.cast-page{text-align:center;color:#c4d6ec;font-size:clamp(10px,.8vw,15px);margin-top:.65vh}
+.broadcast-cast.revealing{grid-template-columns:minmax(0,1fr) minmax(88px,19%);align-items:center}
+.broadcast-cast.revealing .timer-slot{display:none}
+.broadcast-cast.revealing .hostspot .avatar{width:min(10vw,14vh)}
+.broadcast-cast.revealing .hostspot h2{font-size:clamp(12px,1.2vw,24px)}
+.revealing .student-cast .faces{grid-template-columns:repeat(4,minmax(0,1fr));gap:.65vh .5vw}
+.revealing .student-cast .person{gap:.15vh}
+.revealing .student-cast .person .avatar{width:min(4.2vw,5.5vh)}
+.revealing .student-cast .person .name{font-size:clamp(10px,1.02vw,19px);white-space:normal;line-height:1.06;overflow-wrap:anywhere}
+.answer-result{border-radius:5px;padding:.12em .65em;line-height:1.2;font-size:clamp(10px,1.05vw,20px);font-weight:850;white-space:nowrap}
+.answer-result.right{background:#16543d;color:#b9ffce;border:1px solid #77dba2}
+.answer-result.wrong{background:#632739;color:#ffd1d7;border:1px solid #e8788b}
+.lifeline-result{color:#ffdc91;font-size:clamp(8px,.71vw,14px);text-align:center;line-height:1.08}
+@media(max-width:680px){.life-legend{gap:3px}.life-legend b{font-size:10px}.life-legend span,.life-legend small{font-size:8px}.broadcast-side .qrblock img{height:60px}.student-cast .person .avatar,.revealing .student-cast .person .avatar{width:25px}.student-cast .person .name{font-size:8px}.revealing .student-cast .person .name{font-size:8px}.answer-result{font-size:9px}.lifeline-result{font-size:7px}}
