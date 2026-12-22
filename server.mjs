@@ -243,6 +243,10 @@ const server=http.createServer(async(req,res)=>{try{
  return send(res,snapshot(null,auth));
  }
  if(req.method!=='GET')bad('Not found',404);
+ if(url.pathname==='/host-and-professor.webp'){
+  const bytes=Buffer.from(fs.readFileSync(path.join(ROOT,'public','host-and-professor.b64'),'utf8'),'base64');
+  res.writeHead(200,{'Content-Type':'image/webp','Content-Length':bytes.length,'Cache-Control':'no-cache'});return res.end(bytes);
+ }
  if(url.pathname==='/answer-reveal.mp3'){
   const bytes=Buffer.from(fs.readFileSync(path.join(ROOT,'public','answer-reveal.b64'),'utf8'),'base64');
   res.writeHead(200,{'Content-Type':'audio/mpeg','Content-Length':bytes.length,'Cache-Control':'no-cache'});return res.end(bytes);
