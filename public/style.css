@@ -164,3 +164,73 @@ body:not(:has(.broadcast)) .player-options button.choice.correct:disabled{opacit
 @media(max-width:680px){.stage-presenter.virtual-host img{height:min(25vh,calc(100% - 25px));max-width:100%;object-fit:contain}}
 
 .stage-presenter.virtual-host img{aspect-ratio:auto}
+
+/* 16:9 broadcast canvas. All dimensions scale from the same TV-safe unit;
+   non-16:9 browser windows letterbox rather than crop the broadcast. */
+body:has(.stage.broadcast){background:#02050e;overflow:hidden}
+body:has(.stage.broadcast) #app{height:100dvh;display:grid;place-items:center}
+.stage.broadcast{
+  --u:min(1vw,calc(100dvh / 56.25));
+  width:calc(100 * var(--u));height:calc(56.25 * var(--u));min-height:0;
+  padding:calc(1.5 * var(--u)) calc(2.25 * var(--u));
+  gap:calc(1.4 * var(--u));
+  grid-template-columns:minmax(0,1fr) minmax(0,calc(23 * var(--u)));
+  font-size:calc(1.15 * var(--u));
+}
+.broadcast-main{min-height:0;grid-template-rows:calc(7.5 * var(--u)) minmax(0,1fr) calc(18.5 * var(--u)) calc(1.75 * var(--u));gap:calc(.65 * var(--u))}
+.broadcast-head{min-height:0;gap:var(--u)}
+.broadcast-head .game-logo{height:calc(7.3 * var(--u));max-height:100%}
+.stage-header-clock .countdown-stage{width:calc(7.15 * var(--u))}
+.stage-header-clock .countdown-value{font-size:calc(3.55 * var(--u))}
+.broadcast-cast,.broadcast-cast.revealing{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,.74fr);gap:calc(.8 * var(--u))}
+.student-cast{height:100%;display:flex;flex-direction:column;justify-content:center;min-height:0}
+.student-cast .faces,.revealing .student-cast .faces{flex:0 1 auto;grid-template-columns:repeat(4,minmax(0,1fr));gap:calc(.5 * var(--u));max-height:100%;align-content:center}
+.student-cast .person,.revealing .student-cast .person{gap:calc(.13 * var(--u));min-width:0}
+.student-cast .person .avatar{width:calc(4.45 * var(--u));max-width:100%;font-size:calc(1.6 * var(--u))}
+.revealing .student-cast .person .avatar{width:calc(3.4 * var(--u))}
+.student-cast .person .name,.revealing .student-cast .person .name{font-size:calc(1 * var(--u));max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.12}
+.student-cast .faces:not(:has(.person:nth-child(5))){gap:calc(.8 * var(--u))}
+.student-cast .faces:not(:has(.person:nth-child(5))) .person{flex:0 1 24%}
+.student-cast .faces:not(:has(.person:nth-child(5))) .person .avatar{width:calc(6.2 * var(--u));max-width:100%}
+.student-cast .faces:not(:has(.person:nth-child(5))) .person .name{font-size:calc(1.15 * var(--u))}
+.broadcast .answer-result,.broadcast .revealing .faces:not(:has(.person:nth-child(5))) .answer-result{font-size:calc(1.05 * var(--u));padding:.09em .36em}
+.broadcast .lifeline-result,.broadcast .revealing .faces:not(:has(.person:nth-child(5))) .lifeline-result{font-size:calc(.76 * var(--u));max-width:100%;line-height:1.05}
+.cast-page{flex:none;font-size:calc(.86 * var(--u));margin-top:calc(.4 * var(--u))}
+.empty-cast{font-size:calc(1.45 * var(--u));max-width:100%;padding:calc(.6 * var(--u));line-height:1.4}
+.stage-presenter.virtual-host img{height:auto;width:auto;max-width:100%;max-height:calc(100% - 2.7 * var(--u));object-fit:contain}
+.stage-presenter.virtual-host figcaption{margin-top:calc(-.45 * var(--u));font-size:calc(1.42 * var(--u));max-width:100%}
+.broadcast-cast .chairspot .avatar,.broadcast-cast.revealing .chairspot .avatar{width:calc(9.4 * var(--u));max-width:100%;font-size:calc(3.6 * var(--u))}
+.broadcast-cast .chairspot h2{font-size:calc(1.45 * var(--u));line-height:1.1}
+.chairspot{gap:calc(.24 * var(--u))}
+.chair-title{font-size:calc(.96 * var(--u));line-height:1.16}
+.chair-stakes{font-size:calc(.78 * var(--u))}
+.question-area{min-height:0;grid-template-rows:calc(7.2 * var(--u)) minmax(0,1fr);gap:calc(.5 * var(--u))}
+.broadcast .prompt{min-height:0;--cut:calc(2.2 * var(--u));--edge:calc(.12 * var(--u));padding:calc(.65 * var(--u)) calc(3.05 * var(--u));font-size:calc(2.12 * var(--u));line-height:1.18;overflow-wrap:anywhere}
+.broadcast .stage-options{min-height:0;grid-template-rows:repeat(2,minmax(0,1fr));gap:calc(.5 * var(--u)) calc(.7 * var(--u))}
+.broadcast .stage-choice{min-height:0;--cut:calc(1.7 * var(--u));--edge:calc(.12 * var(--u));padding:calc(.4 * var(--u)) calc(2.05 * var(--u));font-size:calc(1.72 * var(--u));line-height:1.13;gap:.48em}
+.broadcast .stage-choice span:last-child{max-width:100%}
+.broadcast-side{min-height:0;padding:calc(.35 * var(--u)) calc(.45 * var(--u));gap:calc(.65 * var(--u))}
+.broadcast .life-legend{gap:calc(.38 * var(--u));padding:0 calc(.5 * var(--u))}
+.broadcast .life-legend>div{gap:calc(.12 * var(--u))}
+.broadcast .life-legend b{font-size:calc(1.2 * var(--u));line-height:1.1}
+.broadcast .life-legend span,.broadcast .life-legend small{font-size:calc(.93 * var(--u));line-height:1.18}
+.broadcast-side .ladder{gap:calc(.34 * var(--u));justify-content:center;min-height:0}
+.broadcast-side .rung{font-size:calc(1.33 * var(--u));line-height:1.13;padding:calc(.63 * var(--u)) calc(.35 * var(--u));gap:calc(.4 * var(--u));grid-template-columns:1.35em minmax(0,1fr)}
+.broadcast-side .qrblock{gap:calc(.35 * var(--u));font-size:calc(1 * var(--u));flex:none}
+.broadcast-side .qrblock img{height:calc(10.4 * var(--u));width:calc(10.4 * var(--u));border:calc(.22 * var(--u)) solid white}
+.broadcast-controls{min-height:0;gap:calc(.65 * var(--u))}
+.stage-count,.voice-disclosure,.stage-sound{font-size:calc(.74 * var(--u));line-height:1.15}
+.stage-sound{padding:calc(.2 * var(--u)) calc(.5 * var(--u));white-space:nowrap}
+.broadcast .celebrate{inset:calc(1.5 * var(--u)) calc(26.65 * var(--u)) calc(1.5 * var(--u)) calc(2.25 * var(--u));padding:calc(2 * var(--u));gap:calc(1.1 * var(--u))}
+.broadcast .celebrate h1{font-size:calc(4.5 * var(--u))}
+.broadcast .celebrate h2{font-size:calc(2.3 * var(--u))}
+.broadcast .celebration-names{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:calc(.8 * var(--u));align-items:center}
+.broadcast .celebration-names:has(.person:only-child){grid-template-columns:1fr}
+.broadcast .celebration-names .person .avatar{width:calc(5.5 * var(--u));font-size:calc(1.8 * var(--u))}
+.broadcast .celebration-names .person .name{font-size:calc(1.3 * var(--u));max-width:100%}
+.broadcast .prompt>span{min-width:0;max-width:100%;overflow-wrap:anywhere}
+/* Three rows of twelve-person result pages must also fit their answer badges,
+   lifeline labels and the page indicator without covering the question. */
+.revealing .student-cast .faces:has(.person:nth-child(9)) .person .avatar{width:calc(2.65 * var(--u))}
+.revealing .student-cast .faces:has(.person:nth-child(9)) .answer-result{font-size:calc(.96 * var(--u))}
+.revealing .student-cast .faces:has(.person:nth-child(9)) .lifeline-result{font-size:calc(.7 * var(--u))}
