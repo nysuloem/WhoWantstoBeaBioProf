@@ -2,6 +2,7 @@ import WebSocket from 'ws';
 
 export const VOICE_MODEL=process.env.OPENAI_VOICE_MODEL||'gpt-realtime-2.1-mini';
 export const VOICE=process.env.OPENAI_VOICE||'cedar';
+const ACCENT='Speak entirely in English with a natural, noticeable but understated Argentine Spanish (Rioplatense) accent. Maintain consistent English pronunciation, Argentine vowel shaping and melodic phrasing in a clear, confident university quiz-host delivery. Keep scientific terms intelligible. Do not exaggerate the accent or switch to Spanish.';
 export function narrationText(q,part){
  const lines=[q.question,...q.options.map((o,i)=>String.fromCharCode(65+i)+'. '+o)];return part===undefined?lines.join('\n'):lines[part];
 }
@@ -25,8 +26,8 @@ export async function generateNarration(q,{Socket=WebSocket,key=process.env.OPEN
   ws.on('close',()=>{if(!done)finish(Error('Narration ended unexpectedly.'))});
   ws.on('message',data=>{try{
    const e=JSON.parse(data.toString());
-   if(e.type==='session.created')send({type:'session.update',session:{type:'realtime',model:VOICE_MODEL,output_modalities:['audio'],instructions:'You are an AI voice for an original university biology quiz. Read the provided script exactly, clearly, with a confident natural announcer delivery and a short pause between each option. Do not answer, hint, add commentary, or paraphrase.',audio:{output:{format:{type:'audio/pcm',rate:24000},voice:VOICE}}}});
-   else if(e.type==='session.updated')send({type:'response.create',response:{conversation:'none',output_modalities:['audio'],input:[],instructions:'Read the following script aloud verbatim, including every letter and answer choice. Say absolutely nothing else.\n'+script}});
+   if(e.type==='session.created')send({type:'session.update',session:{type:'realtime',model:VOICE_MODEL,output_modalities:['audio'],instructions:'You are an AI voice for an original university biology quiz. Read the provided script exactly, clearly, with a confident natural announcer delivery and a short pause between each option. Do not answer, hint, add commentary, or paraphrase. '+ACCENT,audio:{output:{format:{type:'audio/pcm',rate:24000},voice:VOICE}}}});
+   else if(e.type==='session.updated')send({type:'response.create',response:{conversation:'none',output_modalities:['audio'],input:[],instructions:'Read the following script aloud verbatim, including every letter and answer choice. Say absolutely nothing else. '+ACCENT+'\n'+script}});
    else if(e.type==='response.output_audio.delta'){const b=Buffer.from(e.delta,'base64');bytes+=b.length;if(bytes>48000*90)return finish(Error('Narration exceeded length limit.'));chunks.push(b)}
    else if(e.type==='response.done'){if(e.response?.status!=='completed'||!bytes)return finish(Error('OpenAI narration was incomplete.'));finish(null,pcmWav(Buffer.concat(chunks)))}
    else if(e.type==='error')finish(Error('OpenAI narration failed: '+String(e.error?.code||'API error')));
