@@ -19,9 +19,13 @@ try{
  const player=async(name)=>({'x-player-token':(await post('join',{name})).token});
  const a=await player('Alice'),b=await player('Bob');
  await post('prepare',{},h);
- let state=await get(a);assert.equal(state.me.status,'active');assert.equal(state.question.options.length,0);
+ let state=await get(a);assert.equal(state.me.status,'active');assert.equal(state.phase,'reading');assert.equal(state.question.options.length,4);assert.equal(state.deadlineAt,null);
+ await post('answer',{questionId:state.question.id,index:0},a,400);
+ await post('narrationDone',{questionId:'old-question'},h,400);
+ await post('narrationDone',{questionId:state.question.id},a,403);
  const c=await player('Charlie');assert.equal((await get(c)).me.level,1);
- await post('open',{},h);state=await get(a);assert.equal(state.question.correct,undefined);
+ const open=await post('narrationDone',{questionId:state.question.id},h);assert.ok(open.deadlineAt-open.serverTime>=29950&&open.deadlineAt-open.serverTime<=30000);
+ await post('narrationDone',{questionId:state.question.id},h,400);state=await get(a);assert.equal(state.question.correct,undefined);
  assert.equal((await get(h)).question.correct,undefined);
  const id=state.question.id, correct=state.question.options.indexOf(key()),wrong=(correct+1)%4;
  await post('answer',{questionId:id,index:wrong},b);
@@ -35,7 +39,7 @@ try{
  await post('lock',{},h);await post('reveal',{},h);
  assert.equal((await get(b)).me.status,'dismissed');await post('rejoin',{},b);assert.equal((await get(b)).me.cycle,2);assert.equal((await get(b)).me.level,0);
  for(let level=1;level<=6;level++){
- await post('prepare',{},h);await post('open',{},h);state=await get(a);
+ await post('prepare',{},h);state=await get(a);await post('open',{questionId:state.question.id},h);state=await get(a);
  assert.equal(state.level,level);assert.equal(state.me.used.fifty,true);
  const correct=state.question.options.indexOf(key());
  await post('answer',{questionId:state.question.id,index:correct},a);
@@ -49,7 +53,14 @@ try{
  const qr=await fetch(base+'/api/qr');assert.equal(qr.status,200);assert.equal(qr.headers.get('content-type'),'image/png');
  await stop();await start();
  const h2={'x-host-token':(await post('login',{pin:'testing'})).token};
- await post('prepare',{},h2);const next=(await get(h2)).question.question;
+ const late=await player('Late tester');await post('prepare',{},h2);const nextState=await get(h2),next=nextState.question.question;
  assert.ok(!history.some(q=>q.question===next));
+ // A contestant joining during the introduction starts the next academic level.
+ await post('narrationDone',{questionId:nextState.question.id},h2);
+ await new Promise(r=>setTimeout(r,30100));
+ const timedOut=await get(h2);assert.equal(timedOut.phase,'locked');
+ await post('hostAnswer',{questionId:nextState.question.id,index:0},h2,400);
+ await post('answer',{questionId:nextState.question.id,index:0},late,400);
+ await post('lifeline',{questionId:nextState.question.id,kind:'fifty'},late,400);
 }finally{await stop();fs.rmSync(dir,{recursive:true,force:true})}
 });
