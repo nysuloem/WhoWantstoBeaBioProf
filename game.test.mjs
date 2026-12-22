@@ -25,7 +25,7 @@ test('automatic game, professor-only participation, stage narration, lifelines a
 try{
  await start();
  const prof=await signIn('professor'),stage=await signIn('stage');await get(stage);
- assert.equal((await get(prof)).professor,true);
+ assert.equal((await get(prof)).professor,true);assert.deepEqual((await get()).levels,['Undergrad','Undergrad Thesis Student','Master’s Student','PhD Student','PhD Candidate','Post-Doctoral Fellow','Biology Professor']);
  await sleep(220);assert.equal((await get()).phase,'lobby');assert.equal((await get()).level,0);
  await post('prepare',{},prof,404); // no producer controls
  const a=await player('Alice'),b=await player('Bob');
@@ -44,7 +44,7 @@ try{
  const fifty=await post('lifeline',{questionId:firstID,kind:'fifty'},a);assert.equal(fifty.me.hidden.length,2);assert.ok(!fifty.me.hidden.includes(correct));
  await post('lifeline',{questionId:firstID,kind:'fifty'},a,400);
  await post('lifeline',{questionId:firstID,kind:'plagiarize'},a,400);
- await post('hostAnswer',{questionId:firstID,index:correct},prof);await post('lifeline',{questionId:firstID,kind:'plagiarize'},a);
+ await post('hostAnswer',{questionId:firstID,index:correct},prof);assert.equal((await get(stage)).phase,'open');const lastSubmission=await post('lifeline',{questionId:firstID,kind:'plagiarize'},a);assert.equal(lastSubmission.phase,'locked');assert.ok(lastSubmission.deadlineAt-lastSubmission.serverTime>100);
  await post('answer',{questionId:firstID,index:wrong},a,400);
  const results=await waitFor(s=>s.phase==='reveal'&&s.level===0,stage);
  assert.deepEqual(results.contestants.find(p=>p.name==='Alice').lifelines,['survey','fifty','plagiarize']);
@@ -57,10 +57,10 @@ try{
   const id=state.question.id;assert.notEqual(id,firstID);
   const opened=await introduce(id,stage),i=opened.question.options.indexOf(key());
   assert.equal((await get(a)).me.used.fifty,true);assert.equal((await get(a)).me.poll,null);
-  await post('answer',{questionId:id,index:i},a);
+  await post('answer',{questionId:id,index:i},a);assert.equal((await get(stage)).phase,'open');
   if(level===1){assert.equal((await get(c)).me.status,'active');await post('answer',{questionId:id,index:(i+1)%4},c)}
   // Professor may answer every question without any admission or elimination.
-  await post('hostAnswer',{questionId:id,index:(i+1)%4},prof);
+  if(level!==2){const last=await post('hostAnswer',{questionId:id,index:(i+1)%4},prof);assert.equal(last.phase,'locked');assert.ok(last.deadlineAt-last.serverTime>100)}else{assert.equal((await get(stage)).phase,'open')}
   await waitFor(s=>s.phase==='locked'&&s.level===level,stage);
   await post('hostAnswer',{questionId:id,index:i},prof,400);
   const round=await waitFor(s=>s.phase==='reveal'&&s.level===level,stage);assert.deepEqual(round.contestants.find(p=>p.name==='Alice').lifelines,[]);

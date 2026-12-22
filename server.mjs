@@ -11,11 +11,11 @@ const ROOT=path.dirname(fileURLToPath(import.meta.url)), DIR=process.env.DATA_DI
 fs.mkdirSync(DIR,{recursive:true});
 const read=(f,d)=>{try{return JSON.parse(fs.readFileSync(path.join(DIR,f),'utf8'))}catch(e){if(e.code==='ENOENT')return d;throw e}};
 const save=(f,d)=>{const p=path.join(DIR,f);fs.writeFileSync(p+'.tmp',JSON.stringify(d));fs.renameSync(p+'.tmp',p)};
-const LEVELS=['High School','Undergrad','Master’s Student','PhD Student','PhD Candidate','Post-Doctoral Fellow','Biology Professor'];
+const LEVELS=['Undergrad','Undergrad Thesis Student','Master’s Student','PhD Student','PhD Candidate','Post-Doctoral Fellow','Biology Professor'];
 const pin=process.env.HOST_PIN||'demo', sessions=new Map(), players=new Map(), token=()=>crypto.randomBytes(24).toString('hex');
 const norm=s=>String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9 ]/g,'').replace(/\s+/g,' ').trim();
 const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=crypto.randomInt(i+1);[a[i],a[j]]=[a[j],a[i]]}return a};
-let history=read('history.json',[]), extra=read('questions.json',[]), generation=false;
+let history=read('history.json',[]), extra=read('questions-v2.json',[]), legacy=read('questions.json',[]), generation=false;
 const duration=(key,def)=>process.env.NODE_ENV==='test'&&Number(process.env[key])>0?Number(process.env[key]):def;
 const ANSWER_MS=duration('TEST_ANSWER_MS',30000), LOCK_MS=duration('TEST_LOCK_MS',1400), REVEAL_MS=duration('TEST_REVEAL_MS',5500), WIN_MS=duration('TEST_WIN_MS',10000), JOIN_MS=duration('TEST_JOIN_MS',6000), PRESENCE_MS=duration('TEST_PRESENCE_MS',30000), STAGE_TTL=duration('TEST_STAGE_TTL',8000), INTRO_MAX=duration('TEST_INTRO_MAX',115000);
 const CAPACITY=1000, PAGE_SIZE=12, PAGE_MS=duration('TEST_REVEAL_MS',4000);
@@ -69,14 +69,19 @@ function bad(message,status=400){throw Object.assign(new Error(message),{status}
 function prepare(){
  const slot=nextSlot(), candidates=pool().filter(q=>q.level===slot.level);
  if(!candidates.length){game.notice=process.env.OPENAI_API_KEY?'Preparing fresh questions…':'No unused questions remain. Configure the OpenAI API key.';ensurePool(true);return false}
- const q=shuffle(candidates)[0],options=shuffle([q.correct,...q.wrong]);
+ const generated=candidates.filter(q=>extra.includes(q));
+ const q=shuffle(generated.length?generated:candidates)[0],options=shuffle([q.correct,...q.wrong]);
  history.push(q);save('history.json',history);
  narrationCache=null;
  Object.assign(game,{...slot,phase:'reading',phaseAt:Date.now(),deadlineAt:null,q:{...q,id:token(),options,correctIndex:options.indexOf(q.correct)},hostAnswer:null,sequence:game.sequence+1,winners:[],lastPlayers:[],notice:'',lobbyStartAt:null,readingFallbackAt:null,revealedOptions:0});
  for(const p of players.values())if(p.status==='queued'&&p.cycle===slot.cycle&&p.level===slot.level){p.status='active';p.answer=null;p.hidden=[];p.roundLifelines=[];p.result=''}
  ensurePool();return true;
 }
-function lockExpired(){if(game.phase==='open'&&game.deadlineAt!==null&&Date.now()>=game.deadlineAt)phase('locked')}
+function lockExpired(){
+ if(game.phase!=='open')return;
+ const students=active();
+ if((game.deadlineAt!==null&&Date.now()>=game.deadlineAt)||(game.hostAnswer!==null&&students.length>0&&students.every(p=>p.answer!==null)))phase('locked');
+}
 function startAnswers(id){
  if(game.phase!=='reading'||id!==game.q?.id)bad('This question is no longer waiting for narration.');
  game.revealedOptions=4;phase('open');game.deadlineAt=Date.now()+ANSWER_MS;game.readingFallbackAt=null;
@@ -112,7 +117,7 @@ function tick(){
   if(game.phase==='reveal'&&now-game.phaseAt>=game.revealDuration){
    const slot=nextSlot();
    if(joined.some(p=>p.status==='queued'&&p.cycle===slot.cycle&&p.level===slot.level))prepare();
-   else resetLobby(); // reapplicants waiting for High School need not watch an empty ladder.
+   else resetLobby(); // reapplicants waiting for Undergrad need not watch an empty ladder.
   }
  }catch(e){console.error('Game progression:',e.message);game.notice='Game is waiting for the next question.'}
  finally{advancing=false}
@@ -137,21 +142,21 @@ async function generate(){
  if(!process.env.OPENAI_API_KEY)bad('Set OPENAI_API_KEY on the server first.');
  generation=true;
  try {
- const existing=[...bank,...extra,...history];
- const prompt='Generate 21 original biology trivia questions, exactly 3 for each level 0 to 6, based ONLY on escalating rarity/knowledge difficulty, not multi-step reasoning. Cover ecology, physiology, evolution, cell biology, zoology, microbiology, genetics, botany, biochemistry and other branches. Each has one unambiguous correct answer and three credible wrong answers of similar length. Short standalone stems. Return JSON object {"questions":[{"level":0,"category":"Ecology","question":"...","correct":"...","wrong":["...","...","..."],"fact":"short canonical tested fact"}]}. Avoid disputed facts, clues in stems, obscure ambiguous wording, and any fact already asked. Existing facts / questions: '+JSON.stringify(existing.map(q=>[q.fact,q.question,q.correct]));
+ const existing=[...bank,...extra,...legacy,...history];
+ const prompt='Generate 21 original biology trivia questions, exactly 3 for each level 0 to 6, based ONLY on escalating rarity and specificity of biological knowledge, not multi-step reasoning, length, or technical jargon. The ladder is 0 Undergrad (solid university introductory biology, never high-school recall); 1 Undergrad Thesis Student (upper-year specialist facts and research methods); 2 Master’s Student (specific mechanisms, organisms and discoveries beyond standard introductory courses); 3 PhD Student (specialist graduate knowledge); 4 PhD Candidate (less commonly taught specialist facts); 5 Post-Doctoral Fellow (advanced cross-disciplinary research knowledge); 6 Biology Professor (genuinely challenging, uncommon but established facts even a biologist might not know outside their own discipline). Increase difficulty noticeably at EACH step, especially between levels 0 and 1 and between levels 1 and 2. Prefer classic short television-style trivia with interesting biological facts and plausible same-category distractors. Avoid easy stem cues and tautological options. Cover ecology, physiology, evolution, cell biology, zoology, microbiology, genetics, botany, biochemistry and other branches. Each has one unambiguous correct answer and three credible wrong answers of similar length. Short standalone stems. Return JSON object {"questions":[{"level":0,"category":"Ecology","question":"...","correct":"...","wrong":["...","...","..."],"fact":"short canonical tested fact"}]}. Avoid disputed facts, clues in stems, obscure ambiguous wording, and any fact already asked. Existing facts / questions: '+JSON.stringify(existing.map(q=>[q.fact,q.question,q.correct]));
  const schema={type:'object',additionalProperties:false,required:['questions'],properties:{questions:{type:'array',items:{type:'object',additionalProperties:false,required:['level','category','question','correct','wrong','fact'],properties:{level:{type:'integer'},category:{type:'string'},question:{type:'string'},correct:{type:'string'},wrong:{type:'array',items:{type:'string'}},fact:{type:'string'}}}}}};
  const r=await fetch('https://api.openai.com/v1/responses',{method:'POST',headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({model:QUESTION_MODEL,input:prompt+' Carefully verify every correct answer and distractor; make higher levels genuinely harder but keep all questions readable aloud. Use no duplicate facts.',reasoning:{effort:'medium'},text:{format:{type:'json_schema',name:'biology_questions',strict:true,schema}},max_output_tokens:12000,store:false}),signal:AbortSignal.timeout(180000)});
  if(!r.ok)throw new Error('OpenAI request failed ('+r.status+').');
  const json=await r.json();if(json.status!=='completed')throw Error('Question generation did not complete.');
  const content=(json.output||[]).flatMap(o=>o.content||[]).filter(c=>c.type==='output_text').map(c=>c.text).join('');const rows=JSON.parse(content).questions;
  let added=0;
- for(const q of rows){if(!Number.isInteger(q.level)||q.level<0||q.level>6||![q.question,q.correct,q.category,q.fact,...(Array.isArray(q.wrong)?q.wrong:[])].every(x=>typeof x==='string'&&x.trim()&&x.length<260)||q.wrong?.length!==3||new Set([q.correct,...q.wrong].map(norm)).size!==4||known(q,[...bank,...extra,...history]))continue;extra.push(q);added++}
- save('questions.json',extra);return {added};
+ for(const q of rows){if(!Number.isInteger(q.level)||q.level<0||q.level>6||![q.question,q.correct,q.category,q.fact,...(Array.isArray(q.wrong)?q.wrong:[])].every(x=>typeof x==='string'&&x.trim()&&x.length<260)||q.wrong?.length!==3||new Set([q.correct,...q.wrong].map(norm)).size!==4||known(q,[...bank,...extra,...legacy,...history]))continue;extra.push(q);added++}
+ save('questions-v2.json',extra);return {added};
  }finally{generation=false}
 }
 function ensurePool(force=false){
  if(!process.env.OPENAI_API_KEY||generation||!eligible().length||Date.now()<generateNextAt)return;
- const available=pool();if(!force&&LEVELS.every((_,i)=>available.filter(q=>q.level===i).length>2))return;
+ const available=extra.filter(q=>!known(q,history));if(!force&&LEVELS.every((_,i)=>available.filter(q=>q.level===i).length>2))return;
  generateNextAt=Date.now()+90000;
  generate().then(({added})=>{console.log('Question reserve replenished:',added);if(added)game.notice=''}).catch(e=>{console.error('Question generation:',e.message);generateNextAt=Date.now()+180000;});
 }
