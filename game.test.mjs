@@ -23,6 +23,10 @@ const player=async(name)=>({'x-player-token':(await post('join',{name})).token})
 
 test('automatic game, professor-only participation, stage narration, lifelines and cutoff, late arrivals, winner, reset, restart',async()=>{
 try{
+ // Unused questions generated under the earlier, specialist-heavy prompt must
+ // not take priority over the revised textbook bank at the first three levels.
+ const oldEarly={level:0,category:'Test',question:'OLD SPECIALIST RESERVE',correct:'old reserve answer',wrong:['wrong 1','wrong 2','wrong 3'],fact:'old specialist fact'};
+ fs.writeFileSync(path.join(dir,'questions-v2.json'),JSON.stringify([oldEarly]));
  await start();
  const prof=await signIn('professor'),stage=await signIn('stage');await get(stage);
  assert.equal((await get(prof)).professor,true);await post('stageSession',{}, {},403);const delegated=await post('stageSession',{},prof);assert.equal((await get({'x-host-token':delegated.token})).stageAuthorized,true);assert.equal((await get({'x-host-token':delegated.token})).professor,undefined);assert.deepEqual((await get()).levels,['Undergrad','Undergrad Thesis Student','Master’s Student','PhD Student','PhD Candidate','Post-Doctoral Fellow','Biology Professor']);
@@ -30,7 +34,7 @@ try{
  await post('prepare',{},prof,404); // no producer controls
  const a=await player('Alice'),b=await player('Bob'),d=await player('Dana');
  let state=await waitFor(s=>s.phase==='reading'&&s.level===0,stage);
- const firstID=state.question.id;
+ const firstID=state.question.id;assert.notEqual(state.narrationQuestion,oldEarly.question);
  assert.equal(state.questionRevealAt-state.phaseAt,220);assert.equal(state.deadlineAt,null);assert.equal(state.question.question,'');assert.ok(state.narrationQuestion);assert.equal((await get(a)).question.question,'');assert.equal((await get(a)).narrationQuestion,undefined);await post('narrationStep',{questionId:firstID,part:1},stage,400);assert.equal(state.question.options.length,0);assert.equal(state.narrationOptions.length,4);assert.equal((await get(a)).narrationOptions,undefined);await post('narrationStep',{questionId:firstID,part:2},stage,400);await post('narrationDone',{questionId:firstID},stage,400);
  await post('answer',{questionId:firstID,index:0},a,400);
  await post('hostAnswer',{questionId:firstID,index:0},prof,400);
