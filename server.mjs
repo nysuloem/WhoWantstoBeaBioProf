@@ -187,6 +187,10 @@ const server=http.createServer(async(req,res)=>{try{
  if(req.method==='POST'&&url.pathname.startsWith('/api/')){
  const b=await body(req),action=url.pathname.slice(5);tick();
  if(action==='login'){if(process.env.OPENAI_API_KEY&&(!process.env.HOST_PIN||pin==='demo'))bad('Set a private HOST_PIN before using the OpenAI API key.',503);if(b.pin!==pin)bad('Incorrect Professor PIN.',403);const t=token(),role=b.role==='stage'?'stage':'professor';sessions.set(t,{role,token:t});return send(res,{token:t,role})}
+ if(action==='stageSession'){
+  if(auth?.role!=='professor')bad('Professor authorization required.',403);
+  const t=token();sessions.set(t,{role:'stage',token:t});return send(res,{token:t,role:'stage'});
+ }
  if(action==='join'){
   if(p&&p.status!=='left')bad('You already have a player session.');
   if(p&&p.status==='left')players.delete(req.headers['x-player-token']);

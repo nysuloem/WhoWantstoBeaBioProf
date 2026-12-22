@@ -1,11 +1,37 @@
-import {audioEnabled,setAudioPhase,toggleAudio} from './audio.js';
+import {audioEnabled,setAudioPhase,startAudio,muteAudio} from './audio.js';
 const $=s=>document.querySelector(s),app=$('#app');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const route=location.pathname.slice(1)||'home',mode=route==='host'?'professor':route,key=mode==='stage'?'bio-stage':mode==='professor'?'bio-host':'bio-player';
 let credential=localStorage.getItem(key)||'',state=null,errorTimer,photo='',busy=false,lastMarkup='',qrURL='/api/qr?v=2',requestSerial=0,latestApplied=0;
+let wantsAudio=true,audioStarting=false;
 const headers=()=>({'Content-Type':'application/json',...(credential?{[['professor','stage'].includes(mode)?'x-host-token':'x-player-token']:credential}:{}),...(mode==='stage'&&credential&&audioEnabled()?{'x-stage-ready':'1'}:{})});
 function toast(msg){const el=$('#toast');el.textContent=msg;el.style.display='block';clearTimeout(errorTimer);errorTimer=setTimeout(()=>el.style.display='none',4500)}
 async function api(action,data={}){const r=await fetch('/api/'+action,{method:'POST',headers:headers(),body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw new Error(j.error||'Request failed');return j}
+const stagePhase=()=>state?.phase==='reading'?'question':state?.phase||'lobby';
+async function activateStageAudio(interactive=false){
+ if(audioStarting||(!wantsAudio&&!interactive))return;
+ audioStarting=true;
+ try{
+  if(interactive){
+   wantsAudio=true;
+   // Capture the gesture before a network request can consume it.
+   const starting=startAudio(stagePhase());
+   if(!state?.stageAuthorized){
+    const stagePin=prompt('Enter your Professor PIN to authorize the stage host.');if(stagePin===null){await starting;muteAudio();return}
+    try{setToken((await api('login',{pin:stagePin,role:'stage'})).token)}catch(e){await starting;muteAudio();throw e}
+   }
+   if(!await starting&&!await startAudio(stagePhase()))toast('Your browser blocked sound. Click Enable audio to allow it.');
+  }else{
+   if(!state?.stageAuthorized){
+    // Reuse the professor's existing authenticated session only on this same browser.
+    const professorToken=localStorage.getItem('bio-host');
+    if(professorToken){const r=await fetch('/api/stageSession',{method:'POST',headers:{'Content-Type':'application/json','x-host-token':professorToken},body:'{}'});if(r.ok){const x=await r.json();setToken(x.token);await poll()}}
+   }
+   if(state?.stageAuthorized&&wantsAudio)await startAudio(stagePhase());
+  }
+ }catch(e){if(interactive)toast(e.message)}
+ finally{audioStarting=false;await poll()}
+}
 function setToken(t){credential=t;localStorage.setItem(key,t)}
 function render(html){if(html===lastMarkup)return;lastMarkup=html;app.innerHTML=html}
 const brand=()=>'<div class="brand"><img class="game-logo" src="/logo.webp" alt="Who Wants to Be a Biology Prof?"></div>';
@@ -111,13 +137,20 @@ async function resize(file){if(!file)return ''; const bitmap=await createImageBi
 document.addEventListener('change',async e=>{try{if(e.target.id==='selfie'){photo=await resize(e.target.files[0]);const preview=$('#photo-preview');preview.src=photo;preview.hidden=!photo}if(e.target.id==='hostphoto'){await api('hostPhoto',{photo:await resize(e.target.files[0])});await poll()}}catch(e){toast(e.message)}});
 document.addEventListener('submit',async e=>{e.preventDefault();if(busy)return;busy=true;try{const d=new FormData(e.target);if(e.target.id==='login'){setToken((await api('login',{pin:d.get('pin'),role:'professor'})).token)}if(e.target.id==='join'){setToken((await api('join',{name:d.get('name'),photo})).token)}if(e.target.id==='sign')await api('sign',{signature:d.get('signature')});}catch(e){toast(e.message)}finally{busy=false;await poll()}});
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b||b.disabled||busy)return;const d=b.dataset;if(Object.hasOwn(d,'stageAudio')){
-  try{
-   if(!audioEnabled()&&!state?.stageAuthorized){
-    const stagePin=prompt('Enter your Professor PIN to activate the stage audio.');if(stagePin===null)return;
-    const enabled=await toggleAudio(state?.phase==='reading'?'question':state?.phase||'lobby');
-    try{setToken((await api('login',{pin:stagePin,role:'stage'})).token)}catch(e){if(enabled)await toggleAudio('lobby');throw e}
-   }else{const enabled=await toggleAudio(state?.phase==='reading'?'question':state?.phase||'lobby');if(!enabled){clearVoice();lastNarration='';}}
-   await poll();
-  }catch(e){toast(e.message)}return
+  if(audioStarting)return;
+  if(audioEnabled()&&state?.stageAuthorized){wantsAudio=false;muteAudio();clearVoice();lastNarration='';await poll()}
+  else await activateStageAudio(true);
+  return
  }if(!d.action&&d.answer===undefined&&d.hostAnswer===undefined&&!d.life)return;if(d.action==='print'){window.print();return}if(d.action==='logout'){localStorage.removeItem(key);credential='';login();return}busy=true;b.disabled=true;try{if(d.answer!==undefined){await api('answer',{index:Number(d.answer),questionId:state.question.id})}else if(d.hostAnswer!==undefined)await api('hostAnswer',{index:Number(d.hostAnswer),questionId:state.question.id});else if(d.life){if(d.life==='plagiarize'&&!confirm('Copy and lock the professor’s answer?'))return;await api('lifeline',{kind:d.life,questionId:state.question.id})}else if(d.action){if(d.action==='leave'){await api('leave');localStorage.removeItem(key);credential='';}else await api(d.action);}}catch(e){toast(e.message)}finally{busy=false;lastMarkup='';await poll()}});
-if(mode==='home')home();else{poll();setInterval(poll,550);setInterval(updateCountdown,100)}
+if(mode==='home')home();else{
+ if(mode==='stage'){
+  poll().then(()=>activateStageAudio());
+  // If autoplay is blocked, the first ordinary interaction on an authorized
+  // stage unlocks sound. An explicit mute is respected until re-enabled.
+  document.addEventListener('click',e=>{
+   if(e.target.closest('[data-stage-audio]')||!wantsAudio||audioEnabled()||!state?.stageAuthorized||audioStarting)return;
+   activateStageAudio();
+  });
+ }else poll();
+ setInterval(poll,550);setInterval(updateCountdown,100)
+}

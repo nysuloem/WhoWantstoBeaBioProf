@@ -25,7 +25,7 @@ test('automatic game, professor-only participation, stage narration, lifelines a
 try{
  await start();
  const prof=await signIn('professor'),stage=await signIn('stage');await get(stage);
- assert.equal((await get(prof)).professor,true);assert.deepEqual((await get()).levels,['Undergrad','Undergrad Thesis Student','Master’s Student','PhD Student','PhD Candidate','Post-Doctoral Fellow','Biology Professor']);
+ assert.equal((await get(prof)).professor,true);await post('stageSession',{}, {},403);const delegated=await post('stageSession',{},prof);assert.equal((await get({'x-host-token':delegated.token})).stageAuthorized,true);assert.equal((await get({'x-host-token':delegated.token})).professor,undefined);assert.deepEqual((await get()).levels,['Undergrad','Undergrad Thesis Student','Master’s Student','PhD Student','PhD Candidate','Post-Doctoral Fellow','Biology Professor']);
  await sleep(220);assert.equal((await get()).phase,'lobby');assert.equal((await get()).level,0);
  await post('prepare',{},prof,404); // no producer controls
  const a=await player('Alice'),b=await player('Bob');

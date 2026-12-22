@@ -34,9 +34,16 @@ export function setAudioPhase(next){
  master=context.createGain();master.gain.value=.68;master.connect(context.destination);
  cursor=context.currentTime+.04;stopAt=cursor+3.6;tick();timer=setInterval(tick,75);
 }
-export async function toggleAudio(next){
- if(playing){playing=false;stopLoop();return false}
+export function muteAudio(){playing=false;stopLoop()}
+export async function startAudio(next){
+ if(playing)return true;
  const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw Error('This browser does not support stage sound.');
- context||=new Audio();await context.resume();playing=true;
- phase='';setAudioPhase(next);return true;
+ context||=new Audio();
+ // Some browsers leave resume() pending until a user gesture. Never let that
+ // promise block the stage UI, or claim readiness while audio is suspended.
+ if(context.state!=='running'){
+  await Promise.race([context.resume().catch(()=>{}),new Promise(r=>setTimeout(r,500))]);
+  if(context.state!=='running')return false;
+ }
+ playing=true;phase='';setAudioPhase(next);return true;
 }
