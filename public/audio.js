@@ -1,8 +1,27 @@
 // User-supplied question cue with an original synthesized fallback.
 let context, master, timer, phase='', playing=false, cursor=0, stopAt=0, soundtrack, musicBuffer, musicBytes, musicLoading;
-let cueId='';
+let cueId='',revealCueId='',revealSource,revealGain,revealBytes,revealLoading,revealBuffer,revealDecoding;
+function primeReveal(){
+ if(!revealLoading)revealLoading=fetch('/answer-reveal.mp3').then(r=>{if(!r.ok)throw Error('Reveal audio unavailable');return r.arrayBuffer()}).then(b=>revealBytes=b).catch(()=>null);
+ return revealLoading;
+}
+function decodeReveal(){
+ if(!revealDecoding)revealDecoding=primeReveal().then(async()=>{if(context&&revealBytes)revealBuffer=await context.decodeAudioData(revealBytes.slice(0));return revealBuffer}).catch(()=>null);
+ return revealDecoding;
+}
+function stopReveal(){if(revealSource){try{revealSource.stop()}catch{}revealSource=null}if(revealGain){try{revealGain.disconnect()}catch{}revealGain=null}}
+function playReveal(id){
+ if(!id||revealCueId===id)return;
+ revealCueId=id;
+ decodeReveal().then(buffer=>{
+  if(!buffer||!playing||phase!=='reveal'||cueId!==id)return;
+  stopReveal();revealGain=context.createGain();revealGain.gain.value=.65;revealGain.connect(context.destination);
+  const source=context.createBufferSource();revealSource=source;source.buffer=buffer;source.connect(revealGain);source.onended=()=>{if(revealSource===source){revealSource=null;revealGain?.disconnect();revealGain=null}};source.start();
+ });
+}
 const activePhase=p=>['question','narrating','open'].includes(p);
 export function primeMusic(){
+ primeReveal();
  if(!musicLoading)musicLoading=fetch('/question-music.mp3').then(r=>{if(!r.ok)throw Error('Music unavailable');return r.arrayBuffer()}).then(b=>musicBytes=b).catch(()=>null);
  return musicLoading;
 }
@@ -44,7 +63,8 @@ export function setAudioPhase(next,id=''){
  if(!playing||!context)return;
  if(keep&&soundtrack){musicGain();return}
  if(keep&&timer){cursor=Math.max(cursor,context.currentTime+.025);return}
- stopLoop();
+ stopLoop();stopReveal();
+ if(phase==='reveal'){playReveal(cueId);return}
  if(!activePhase(phase))return;
  master=context.createGain();master.connect(context.destination);
  if(musicBuffer){
@@ -57,7 +77,7 @@ export function setAudioPhase(next,id=''){
   decodeMusic().then(()=>{if(playing&&activePhase(phase)&&!soundtrack&&musicBuffer){const p=phase, id=cueId;phase='';setAudioPhase(p,id)}})
  }
 }
-export function muteAudio(){playing=false;stopLoop()}
+export function muteAudio(){playing=false;stopLoop();stopReveal()}
 export async function startAudio(next){
  if(playing)return true;
  const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw Error('This browser does not support stage sound.');
@@ -68,5 +88,5 @@ export async function startAudio(next){
   await Promise.race([context.resume().catch(()=>{}),new Promise(r=>setTimeout(r,500))]);
   if(context.state!=='running')return false;
  }
- playing=true;phase='';decodeMusic();setAudioPhase(next);return true;
+ playing=true;phase='';decodeMusic();decodeReveal();setAudioPhase(next);return true;
 }
