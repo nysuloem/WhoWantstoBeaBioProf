@@ -139,3 +139,26 @@ body:not(:has(.broadcast)) .player-options button.choice.correct:disabled{opacit
 @media(max-width:680px){.virtual-host{gap:4px}.virtual-host img{height:52px}.virtual-host figcaption{font-size:9px}.broadcast-head{gap:6px}}
 
 .phone-question,.professor-question{overflow-anchor:none}
+
+/* Host lives on the virtual stage; only the defending Chair and the challengers use portrait boxes. */
+.broadcast-head{position:relative;display:grid;grid-template-columns:1fr auto 1fr;gap:1vw;align-items:center}
+.broadcast-head .show-logo{grid-column:2;grid-row:1;justify-self:center}
+.broadcast-head .game-logo{height:clamp(62px,13.5vh,150px)}
+.stage-header-clock{grid-column:3;grid-row:1;justify-self:end;align-self:center}
+.stage-header-clock .countdown-stage{width:clamp(62px,8vw,140px)}
+.stage-header-clock .countdown-value{font-size:clamp(28px,3.6vw,65px)}
+.broadcast-cast,.broadcast-cast.revealing{grid-template-columns:minmax(0,1.35fr) minmax(0,.95fr) minmax(0,.72fr);gap:1vw;min-height:0;align-items:center}
+.stage-presenter.virtual-host{position:relative;isolation:isolate;min-width:0;min-height:0;max-height:100%;height:100%;margin:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;align-self:stretch}
+.stage-presenter.virtual-host img{display:block;width:100%;height:auto;max-height:calc(100% - 42px);aspect-ratio:487/540;object-fit:contain;border:0;border-radius:0;filter:drop-shadow(0 7px 12px #0006);mask-image:linear-gradient(to right,transparent 0%,#000 16%,#000 85%,transparent 100%),linear-gradient(to bottom,transparent 0%,#000 11%,#000 81%,transparent 100%);mask-composite:intersect}
+.stage-presenter.virtual-host figcaption{position:relative;margin-top:-1.5vh;text-align:center;line-height:1.15;font-size:clamp(12px,1.3vw,26px);text-shadow:0 2px 9px #000,0 0 15px #000}
+.stage-presenter figcaption small{display:block;font-size:.7em;font-weight:600;color:#eac97e;letter-spacing:.07em;text-transform:uppercase;margin-bottom:.2em}
+.stage-presenter figcaption strong{font-weight:700}
+.chairspot{display:flex;flex-direction:column;gap:.35vh;min-width:0}
+.broadcast-cast .chairspot .avatar,.broadcast-cast.revealing .chairspot .avatar{width:min(13vw,24vh);max-width:100%;border:2px solid #e2bf72;box-shadow:0 0 20px #cb965b33}
+.broadcast-cast .chairspot h2{font-size:clamp(13px,1.48vw,27px);white-space:normal}
+.chair-title{color:#f2d598;font-size:clamp(10px,.94vw,19px);font-weight:700;text-align:center}
+.chair-stakes{text-transform:uppercase;letter-spacing:.08em;color:#ffc0bd;font-size:clamp(9px,.68vw,15px);font-weight:750;text-align:center}
+.empty-cast{line-height:1.45}
+@media(max-width:680px){.broadcast-head .game-logo{height:58px}.stage-header-clock .countdown-stage{width:48px}.stage-header-clock .countdown-value{font-size:23px}.stage-presenter.virtual-host figcaption{font-size:9px}.stage-presenter.virtual-host img{max-height:calc(100% - 25px)}.broadcast-cast,.broadcast-cast.revealing{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(0,.75fr);gap:4px}.broadcast-cast .chairspot h2{font-size:10px}.chair-title,.chair-stakes{font-size:8px}}
+.stage-presenter.virtual-host img{height:min(34vh,calc(100% - 42px));width:auto;max-width:100%;object-fit:cover}
+@media(max-width:680px){.stage-presenter.virtual-host img{height:min(25vh,calc(100% - 25px));max-width:100%;object-fit:contain}}
