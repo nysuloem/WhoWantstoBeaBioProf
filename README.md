@@ -28,3 +28,7 @@ Question history and AI additions persist in DATA_DIR (keep the same mounted dir
 ```sh
 npm test
 ```
+
+### Stage sound
+
+Click Enable sound on the stage once (browser autoplay restrictions). Original synthesized anticipation music plays during the question introduction; the suspense pulse loops during open answers, stopping when locked. Sound can be muted from the same control. No original television audio is included.
