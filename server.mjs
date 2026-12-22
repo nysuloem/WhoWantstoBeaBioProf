@@ -27,7 +27,7 @@ if(process.env.DATA_DIR&&path.resolve(process.env.DATA_DIR)!==path.resolve(DIR))
 }
 console.log('Question archive: '+history.length+' retired questions; using '+DIR);
 const duration=(key,def)=>process.env.NODE_ENV==='test'&&Number(process.env[key])>0?Number(process.env[key]):def;
-const ANSWER_MS=duration('TEST_ANSWER_MS',30000), LOCK_MS=duration('TEST_LOCK_MS',1400), REVEAL_MS=duration('TEST_REVEAL_MS',5500), WIN_MS=duration('TEST_WIN_MS',10000), JOIN_MS=duration('TEST_JOIN_MS',6000), PRESENCE_MS=duration('TEST_PRESENCE_MS',30000), STAGE_TTL=duration('TEST_STAGE_TTL',8000), INTRO_MAX=duration('TEST_INTRO_MAX',115000), LEAD_MS=duration('TEST_LEAD_MS',5000);
+const ANSWER_MS=duration('TEST_ANSWER_MS',30000), LOCK_MS=duration('TEST_LOCK_MS',1400), REVEAL_MS=duration('TEST_REVEAL_MS',5500), WIN_MS=duration('TEST_WIN_MS',10000), JOIN_MS=duration('TEST_JOIN_MS',6000), PRESENCE_MS=duration('TEST_PRESENCE_MS',30000), STAGE_TTL=duration('TEST_STAGE_TTL',8000), INTRO_MAX=duration('TEST_INTRO_MAX',115000), LEAD_MS=duration('TEST_LEAD_MS',10000);
 const CAPACITY=1000, PAGE_SIZE=12, PAGE_MS=duration('TEST_REVEAL_MS',4000);
 const QUESTION_MODEL=process.env.OPENAI_MODEL||'gpt-6.2-sol';
 let narrationCache=null,stageLease=null,stageSeenAt=0,generateNextAt=0;
@@ -129,7 +129,7 @@ function tick(){
   if(game.phase==='reveal'&&now-game.phaseAt>=game.revealDuration){
    const slot=nextSlot();
    if(joined.some(p=>p.status==='queued'&&p.cycle===slot.cycle&&p.level===slot.level))prepare();
-   else resetLobby(); // reapplicants waiting for Undergrad need not watch an empty ladder.
+   else resetLobby(); // No eligible contestants for the next level.
   }
  }catch(e){console.error('Game progression:',e.message);game.notice='Game is waiting for the next question.'}
  finally{advancing=false}
@@ -215,7 +215,7 @@ const server=http.createServer(async(req,res)=>{try{
  if(action==='rejoin'){
   if(!p||!['dismissed','winner','left'].includes(p.status))bad('You are already playing.');
   if(eligible().length>=CAPACITY)bad('Player capacity reached.');
-  const slot=p.status==='left'?entrySlot():{cycle:game.phase==='lobby'?game.cycle:game.cycle+1,level:0};
+  const slot=entrySlot();
   Object.assign(p,{status:'queued',...slot,lastCorrectLevel:-1,lastSeen:Date.now(),answer:null,hidden:[],roundLifelines:[],used:fresh(),result:'',signature:''});return send(res,snapshot(p))
  }
  if(action==='leave'){if(p){p.status='left';p.result='left';players.delete(req.headers['x-player-token'])}tick();return send(res,{ok:true})}
@@ -243,6 +243,10 @@ const server=http.createServer(async(req,res)=>{try{
  return send(res,snapshot(null,auth));
  }
  if(req.method!=='GET')bad('Not found',404);
+ if(url.pathname==='/answer-reveal.mp3'){
+  const bytes=Buffer.from(fs.readFileSync(path.join(ROOT,'public','answer-reveal.b64'),'utf8'),'base64');
+  res.writeHead(200,{'Content-Type':'audio/mpeg','Content-Length':bytes.length,'Cache-Control':'no-cache'});return res.end(bytes);
+ }
  let file=['/','/stage','/play','/host','/professor'].includes(url.pathname)?'index.html':url.pathname.slice(1);
  if(!/^[a-zA-Z0-9._-]+$/.test(file)||!mime[path.extname(file)])bad('Not found',404);
  const full=path.join(ROOT,'public',file);if(!fs.existsSync(full))bad('Not found',404);
