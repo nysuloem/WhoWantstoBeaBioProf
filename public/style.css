@@ -35,3 +35,7 @@ body:not(:has(.broadcast)) .brand .seal{font-family:Georgia,serif;letter-spacing
 .broadcast-head .show-logo{display:flex;justify-content:center;align-items:center}
 .broadcast-head .game-logo{height:clamp(65px,17vh,170px);width:auto;max-width:100%;filter:drop-shadow(0 5px 14px #000b)}
 @media(max-width:680px){.broadcast-head .game-logo{height:clamp(52px,13vh,90px)}.brand .game-logo{width:104px}}
+
+.leave-game{display:block;margin:14px auto 0;background:transparent!important;border-color:transparent!important;color:#a5b5cc;font-size:13px;text-decoration:underline;padding:8px}
+body:not(:has(.broadcast)) .player-options button.choice.selected:disabled{opacity:1;background:#624a22;border-color:#e7c67d;color:#fff}
+body:not(:has(.broadcast)) .player-options button.choice.correct:disabled{opacity:1;background:#164a36;border-color:#83e1a5;color:#fff}

@@ -11,46 +11,103 @@ fs.mkdirSync(DIR,{recursive:true});
 const read=(f,d)=>{try{return JSON.parse(fs.readFileSync(path.join(DIR,f),'utf8'))}catch(e){if(e.code==='ENOENT')return d;throw e}};
 const save=(f,d)=>{const p=path.join(DIR,f);fs.writeFileSync(p+'.tmp',JSON.stringify(d));fs.renameSync(p+'.tmp',p)};
 const LEVELS=['High School','Undergrad','Master’s Student','PhD Student','PhD Candidate','Post-Doctoral Fellow','Biology Professor'];
-const pin=process.env.HOST_PIN||'demo', sessions=new Set(), players=new Map(), token=()=>crypto.randomBytes(24).toString('hex');
+const pin=process.env.HOST_PIN||'demo', sessions=new Map(), players=new Map(), token=()=>crypto.randomBytes(24).toString('hex');
 const norm=s=>String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9 ]/g,'').replace(/\s+/g,' ').trim();
 const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=crypto.randomInt(i+1);[a[i],a[j]]=[a[j],a[i]]}return a};
 let history=read('history.json',[]), extra=read('questions.json',[]), generation=false;
-const ANSWER_MS=30000, QUESTION_MODEL=process.env.OPENAI_MODEL||'gpt-6.2-sol';
-let lockTimer,narrationCache=null;
-let game={deadlineAt:null,cycle:1,level:0,phase:'lobby',q:null,hostAnswer:null,hostPhoto:'',sequence:0,winners:[],lastPlayers:[]};
+const duration=(key,def)=>process.env.NODE_ENV==='test'&&Number(process.env[key])>0?Number(process.env[key]):def;
+const ANSWER_MS=duration('TEST_ANSWER_MS',30000), LOCK_MS=duration('TEST_LOCK_MS',1400), REVEAL_MS=duration('TEST_REVEAL_MS',5500), WIN_MS=duration('TEST_WIN_MS',10000), JOIN_MS=duration('TEST_JOIN_MS',6000), PRESENCE_MS=duration('TEST_PRESENCE_MS',30000), STAGE_TTL=duration('TEST_STAGE_TTL',8000), INTRO_MAX=duration('TEST_INTRO_MAX',115000);
+const QUESTION_MODEL=process.env.OPENAI_MODEL||'gpt-6.2-sol';
+let narrationCache=null,stageLease=null,stageSeenAt=0,generateNextAt=0;
+let advancing=false;
+let game={deadlineAt:null,phaseAt:Date.now(),cycle:1,level:0,phase:'lobby',q:null,hostAnswer:null,hostPhoto:read('professor-photo.json',''),sequence:0,winners:[],lastPlayers:[],notice:'',lobbyStartAt:null,readingFallbackAt:null};
 const known=(q,rows)=>rows.some(r=>norm(q.question)===norm(r.question)||norm(q.fact)===norm(r.fact)|| (norm(q.correct)===norm(r.correct)&&similar(q.question,r.question)>.48));
 function similar(a,b){const x=new Set(norm(a).split(' ').filter(w=>w.length>3)),y=new Set(norm(b).split(' ').filter(w=>w.length>3));return [...x].filter(w=>y.has(w)).length/Math.max(1,new Set([...x,...y]).size)}
 const pool=()=>[...bank,...extra].filter(q=>!known(q,history));
-const nextSlot=()=>game.phase==='lobby'?{cycle:game.cycle,level:game.level}:game.level===6?{cycle:game.cycle+1,level:0}:{cycle:game.cycle,level:game.level+1};
+const nextSlot=()=>game.phase==='lobby'?{cycle:game.cycle,level:0}:game.level===6?{cycle:game.cycle+1,level:0}:{cycle:game.cycle,level:game.level+1};
+const eligible=()=>[...players.values()].filter(p=>['active','queued'].includes(p.status));
+function entrySlot(){
+ if(game.phase==='reveal'&&!eligible().some(p=>p.cycle===nextSlot().cycle&&p.level===nextSlot().level))return {cycle:game.cycle+1,level:0};
+ return nextSlot();
+}
+const stageLive=()=>stageLease&&Date.now()-stageSeenAt<STAGE_TTL;
+const readingEstimate=q=>duration('TEST_INTRO_MS',Math.max(6500,Math.min(38000,3500+([q.question,...q.options].join(' ').trim().split(/\s+/).length/2.45)*1000)));
+function phase(name){game.phase=name;game.phaseAt=Date.now()}
+function resetLobby(){
+ const nextCycle=game.phase==='lobby'?game.cycle:game.cycle+1;
+ for(const p of eligible()){if(p.status==='queued'){p.cycle=nextCycle;p.level=0}}
+ Object.assign(game,{cycle:nextCycle,level:0,phase:'lobby',phaseAt:Date.now(),q:null,deadlineAt:null,hostAnswer:null,winners:[],lastPlayers:[],lobbyStartAt:null,notice:'',readingFallbackAt:null});narrationCache=null;
+}
+function expirePlayers(){
+ const now=Date.now();
+ for(const p of eligible())if(now-p.lastSeen>PRESENCE_MS){p.status='left';p.result='left'}
+}
+function touchStage(auth,req){
+ if(auth?.role!=='stage'||req.headers['x-stage-ready']!=='1')return;
+ if(!stageLive()||stageLease===auth.token){stageLease=auth.token;stageSeenAt=Date.now()}
+}
+
 const fresh=()=>({fifty:false,plagiarize:false,survey:false});
 const validPhoto=s=>typeof s==='string'&&s.length<220000&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s)?s:'';
 const publicPlayer=p=>({id:p.id,name:p.name,photo:p.photo,status:p.status,answered:p.answer!==null});
 function active(){return [...players.values()].filter(p=>p.status==='active')}
 function counts(except){const a=[0,0,0,0];for(const p of active())if(p.id!==except&&Number.isInteger(p.answer))a[p.answer]++;return a}
-function snapshot(p,host=false){
- lockExpired();
+function snapshot(p,auth=null){
+ tick();
  const q=game.q,reveal=game.phase==='reveal',shown=['reading','open','locked','reveal'].includes(game.phase);
- let state={serverTime:Date.now(),deadlineAt:game.deadlineAt,levels:LEVELS,cycle:game.cycle,level:game.level,phase:game.phase,sequence:game.sequence,question:q?{id:q.id,category:q.category,question:q.question,options:shown||host?q.options:[],correct:reveal?q.correctIndex:undefined}:null,contestants:reveal?game.lastPlayers:active().map(publicPlayer),queued:[...players.values()].filter(p=>p.status==='queued').length,answered:reveal?game.lastPlayers.filter(p=>p.answered).length:active().filter(p=>p.answer!==null).length,hostPhoto:game.hostPhoto,winners:game.winners,hostAnswered:game.hostAnswer!==null};
+ let state={serverTime:Date.now(),answerDuration:ANSWER_MS,deadlineAt:game.deadlineAt,notice:game.notice,startsAt:game.lobbyStartAt,levels:LEVELS,cycle:game.cycle,level:game.level,phase:game.phase,sequence:game.sequence,question:q?{id:q.id,category:q.category,question:q.question,options:shown?q.options:[],correct:reveal?q.correctIndex:undefined}:null,contestants:reveal?game.lastPlayers:game.phase==='lobby'?eligible().map(publicPlayer):active().map(publicPlayer),queued:[...players.values()].filter(p=>p.status==='queued').length,answered:reveal?game.lastPlayers.filter(p=>p.answered).length:active().filter(p=>p.answer!==null).length,hostPhoto:game.hostPhoto,winners:game.winners,hostAnswered:game.hostAnswer!==null};
  if(p)state.me={...publicPlayer(p),cycle:p.cycle,level:p.level,answer:p.answer,used:p.used,hidden:p.hidden,poll:p.used.survey?counts(p.id):null,signature:p.signature||'',result:p.result||'',hostAvailable:game.hostAnswer!==null};
- if(host)Object.assign(state,{hostAnswer:game.hostAnswer,remaining:LEVELS.map((_,i)=>pool().filter(q=>q.level===i).length),generation,usedQuestions:history.length,hasKey:!!process.env.OPENAI_API_KEY,questionModel:QUESTION_MODEL,voiceModel:VOICE_MODEL});
+ if(auth?.role==='professor')Object.assign(state,{professor:true,hostAnswer:game.hostAnswer});
+ if(auth?.role==='stage')Object.assign(state,{stageAuthorized:true,stageLeader:stageLive()&&stageLease===auth.token,hasKey:!!process.env.OPENAI_API_KEY});
  return state;
 }
 function bad(message,status=400){throw Object.assign(new Error(message),{status})}
 function prepare(){
- if(!['lobby','reveal'].includes(game.phase))bad('Finish this question first.');
  const slot=nextSlot(), candidates=pool().filter(q=>q.level===slot.level);
- if(!candidates.length)bad('No unused questions remain at this level. Generate more before continuing.');
+ if(!candidates.length){game.notice=process.env.OPENAI_API_KEY?'Preparing fresh questions…':'No unused questions remain. Configure the OpenAI API key.';ensurePool(true);return false}
  const q=shuffle(candidates)[0],options=shuffle([q.correct,...q.wrong]);
  history.push(q);save('history.json',history);
- clearTimeout(lockTimer);narrationCache=null;
- Object.assign(game,{...slot,phase:'reading',deadlineAt:null,q:{...q,id:token(),options,correctIndex:options.indexOf(q.correct)},hostAnswer:null,sequence:game.sequence+1,winners:[],lastPlayers:[]});
- for(const p of players.values())if(p.status==='queued'&&p.cycle===slot.cycle&&p.level===slot.level){p.status='active';p.answer=null;p.hidden=[];p.result='';}
+ narrationCache=null;
+ Object.assign(game,{...slot,phase:'reading',phaseAt:Date.now(),deadlineAt:null,q:{...q,id:token(),options,correctIndex:options.indexOf(q.correct)},hostAnswer:null,sequence:game.sequence+1,winners:[],lastPlayers:[],notice:'',lobbyStartAt:null,readingFallbackAt:null});
+ for(const p of players.values())if(p.status==='queued'&&p.cycle===slot.cycle&&p.level===slot.level){p.status='active';p.answer=null;p.hidden=[];p.result=''}
+ ensurePool();return true;
 }
-function lockExpired(){if(game.phase==='open'&&game.deadlineAt!==null&&Date.now()>=game.deadlineAt){game.phase='locked';clearTimeout(lockTimer)}}
+function lockExpired(){if(game.phase==='open'&&game.deadlineAt!==null&&Date.now()>=game.deadlineAt)phase('locked')}
 function startAnswers(id){
  if(game.phase!=='reading'||id!==game.q?.id)bad('This question is no longer waiting for narration.');
- game.phase='open';game.deadlineAt=Date.now()+ANSWER_MS;clearTimeout(lockTimer);lockTimer=setTimeout(lockExpired,ANSWER_MS);lockTimer.unref?.();
+ phase('open');game.deadlineAt=Date.now()+ANSWER_MS;game.readingFallbackAt=null;
 }
+function tick(){
+ if(advancing)return;advancing=true;
+ try{
+  expirePlayers();
+  const now=Date.now(),joined=eligible();
+  if(!joined.length){
+   if(game.phase==='reveal'&&now-game.phaseAt<(game.winners.length?WIN_MS:REVEAL_MS))return;
+   if(game.phase!=='lobby'||game.lobbyStartAt!==null)resetLobby();
+   return;
+  }
+  if(game.phase==='lobby'){
+   if(game.lobbyStartAt===null)game.lobbyStartAt=now+JOIN_MS;
+   if(now>=game.lobbyStartAt)prepare();
+   return;
+  }
+  if(game.phase==='reading'){
+   const elapsed=now-game.phaseAt;
+   if(elapsed>=INTRO_MAX||game.readingFallbackAt!==null&&now>=game.readingFallbackAt||!stageLive()&&elapsed>=readingEstimate(game.q))startAnswers(game.q.id);
+   return;
+  }
+  if(game.phase==='open')lockExpired();
+  if(game.phase==='locked'&&now-game.phaseAt>=LOCK_MS){reveal();return}
+  if(game.phase==='reveal'&&now-game.phaseAt>=(game.winners.length?WIN_MS:REVEAL_MS)){
+   const slot=nextSlot();
+   if(joined.some(p=>p.status==='queued'&&p.cycle===slot.cycle&&p.level===slot.level))prepare();
+   else resetLobby(); // reapplicants waiting for High School need not watch an empty ladder.
+  }
+ }catch(e){console.error('Game progression:',e.message);game.notice='Game is waiting for the next question.'}
+ finally{advancing=false}
+}
+setInterval(tick, duration('TEST_TICK_MS',200)).unref();
 function reveal(){
  lockExpired();
  if(game.phase!=='locked')bad('Lock responses before revealing.');
@@ -62,9 +119,9 @@ function reveal(){
   else if(game.level===6){p.status='winner';game.winners.push(publicPlayer(p));}
   else{p.status='queued';Object.assign(p,next);}
  }
- game.phase='reveal';
+ phase('reveal');
 }
-function requireQuestion(p,b){lockExpired();if(!p||p.status!=='active'||game.phase!=='open'||b.questionId!==game.q?.id||p.answer!==null)bad('You cannot answer this question now.');}
+function requireQuestion(p,b){tick();if(!p||p.status!=='active'||game.phase!=='open'||b.questionId!==game.q?.id||p.answer!==null)bad('You cannot answer this question now.');}
 async function generate(){
  if(generation)bad('Generation already running.');
  if(!process.env.OPENAI_API_KEY)bad('Set OPENAI_API_KEY on the server first.');
@@ -82,45 +139,63 @@ async function generate(){
  save('questions.json',extra);return {added};
  }finally{generation=false}
 }
+function ensurePool(force=false){
+ if(!process.env.OPENAI_API_KEY||generation||!eligible().length||Date.now()<generateNextAt)return;
+ const available=pool();if(!force&&LEVELS.every((_,i)=>available.filter(q=>q.level===i).length>2))return;
+ generateNextAt=Date.now()+90000;
+ generate().then(({added})=>{console.log('Question reserve replenished:',added);if(added)game.notice=''}).catch(e=>{console.error('Question generation:',e.message);generateNextAt=Date.now()+180000;});
+}
 const body=async req=>{let s='';for await(const c of req){s+=c;if(s.length>400000)bad('Request too large',413)}try{return JSON.parse(s||'{}')}catch{bad('Invalid JSON')}};
 const send=(res,data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data))};
 const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.jpg':'image/jpeg','.webp':'image/webp','.png':'image/png'};
 const server=http.createServer(async(req,res)=>{try{
- const url=new URL(req.url,'http://localhost'),p=players.get(req.headers['x-player-token']),host=sessions.has(req.headers['x-host-token']);
+ const url=new URL(req.url,'http://localhost'),p=players.get(req.headers['x-player-token']),auth=sessions.get(req.headers['x-host-token']);
+ if(p)p.lastSeen=Date.now();touchStage(auth,req);tick();
  if(req.method==='GET'&&url.pathname==='/api/narration'){
-  if(!host)bad('Host authorization required.',403);
+  if(auth?.role!=='stage'||stageLease!==auth.token||!stageLive())bad('Active stage authorization required.',403);
   if(game.phase!=='reading'||url.searchParams.get('id')!==game.q?.id)bad('Question is no longer being introduced.');
   const q=game.q;if(!narrationCache||narrationCache.id!==q.id){const holder={id:q.id,promise:generateNarration(q)};narrationCache=holder;holder.promise.catch(()=>{if(narrationCache===holder)narrationCache=null})}
   const wav=await narrationCache.promise;res.writeHead(200,{'Content-Type':'audio/wav','Content-Length':wav.length,'Cache-Control':'no-store'});return res.end(wav);
  }
- if(req.method==='GET'&&url.pathname==='/api/state')return send(res,snapshot(p,host));
+ if(req.method==='GET'&&url.pathname==='/api/state')return send(res,snapshot(p,auth));
  if(req.method==='GET'&&url.pathname==='/api/qr'){const base=process.env.PUBLIC_URL||((req.headers['x-forwarded-proto']||'http')+'://'+(req.headers['x-forwarded-host']||req.headers.host));const target=new URL('/play',base).href;res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-store'});return res.end(await QRCode.toBuffer(target,{width:300,margin:2,errorCorrectionLevel:'M'}))}
  if(req.method==='POST'&&url.pathname.startsWith('/api/')){
- const b=await body(req),action=url.pathname.slice(5);lockExpired();
- if(action==='login'){if(process.env.OPENAI_API_KEY&&(!process.env.HOST_PIN||pin==='demo'))bad('Set a private HOST_PIN before using the OpenAI API key.',503);if(b.pin!==pin)bad('Incorrect host PIN.',403);const t=token();sessions.add(t);return send(res,{token:t})}
+ const b=await body(req),action=url.pathname.slice(5);tick();
+ if(action==='login'){if(process.env.OPENAI_API_KEY&&(!process.env.HOST_PIN||pin==='demo'))bad('Set a private HOST_PIN before using the OpenAI API key.',503);if(b.pin!==pin)bad('Incorrect Professor PIN.',403);const t=token(),role=b.role==='stage'?'stage':'professor';sessions.set(t,{role,token:t});return send(res,{token:t,role})}
  if(action==='join'){
-  if(p)bad('You already have a player session.');
+  if(p&&p.status!=='left')bad('You already have a player session.');
+  if(p&&p.status==='left')players.delete(req.headers['x-player-token']);
   const name=String(b.name||'').trim();if(!name||name.length>45)bad('Enter a name (up to 45 characters).');
   if(players.size>=1000)bad('Player capacity reached.');
-  const t=token(),player={id:token().slice(0,10),name,photo:validPhoto(b.photo),status:'queued',...nextSlot(),answer:null,hidden:[],used:fresh()};players.set(t,player);return send(res,{token:t,state:snapshot(player)});
+  const t=token(),player={id:token().slice(0,10),name,photo:validPhoto(b.photo),status:'queued',...entrySlot(),lastSeen:Date.now(),answer:null,hidden:[],used:fresh()};players.set(t,player);return send(res,{token:t,state:snapshot(player)});
  }
- if(action==='rejoin'){if(!p||p.status!=='dismissed')bad('Only dismissed contestants can reapply.');Object.assign(p,{status:'queued',cycle:game.cycle+1,level:0,answer:null,hidden:[],used:fresh(),result:''});return send(res,snapshot(p))}
+ if(action==='rejoin'){
+  if(!p||!['dismissed','winner','left'].includes(p.status))bad('You are already playing.');
+  const slot=p.status==='left'?entrySlot():{cycle:game.phase==='lobby'?game.cycle:game.cycle+1,level:0};
+  Object.assign(p,{status:'queued',...slot,lastSeen:Date.now(),answer:null,hidden:[],used:fresh(),result:'',signature:''});return send(res,snapshot(p))
+ }
+ if(action==='leave'){if(p){p.status='left';p.result='left';players.delete(req.headers['x-player-token'])}tick();return send(res,{ok:true})}
+
  if(action==='answer'){requireQuestion(p,b);if(!Number.isInteger(b.index)||b.index<0||b.index>3||p.hidden.includes(b.index))bad('Invalid answer.');p.answer=b.index;return send(res,snapshot(p))}
  if(action==='lifeline'){requireQuestion(p,b);if(!Object.hasOwn(p.used,b.kind)||p.used[b.kind])bad('Lifeline not available.');if(b.kind==='plagiarize'&&game.hostAnswer===null)bad('The professor has not submitted an answer yet.');p.used[b.kind]=true;if(b.kind==='fifty')p.hidden=shuffle([0,1,2,3].filter(i=>i!==game.q.correctIndex)).slice(0,2);if(b.kind==='plagiarize')p.answer=game.hostAnswer;return send(res,snapshot(p))}
  if(action==='sign'){if(p?.status!=='winner')bad('Appointment not available.');const name=String(b.signature||'').trim();if(!name||name.length>60)bad('Enter your signature.');p.signature=name;return send(res,snapshot(p))}
- if(!host)bad('Host authorization required.',403);
- if(action==='prepare')prepare();
- else if(action==='open'||action==='narrationDone'){startAnswers(b.questionId)}
- else if(action==='lock'){if(game.phase!=='open')bad('Answers are not open.');game.phase='locked';clearTimeout(lockTimer)}
- else if(action==='reveal')reveal();
- else if(action==='hostAnswer'){if(game.phase!=='open'||b.questionId!==game.q?.id||game.hostAnswer!==null||!Number.isInteger(b.index)||b.index<0||b.index>3)bad('Professor answer is not available.');game.hostAnswer=b.index}
- else if(action==='hostPhoto')game.hostPhoto=validPhoto(b.photo);
- else if(action==='generate')return send(res,await generate());
+ if(action==='narrationDone'||action==='narrationFailed'){
+  if(auth?.role!=='stage'||stageLease!==auth.token||!stageLive())bad('Active stage authorization required.',403);
+  if(game.phase!=='reading'||b.questionId!==game.q?.id)bad('This question is no longer waiting for narration.');
+  if(action==='narrationDone')startAnswers(b.questionId);
+  else game.readingFallbackAt=Math.max(Date.now()+duration('TEST_FALLBACK_MS',3500),game.phaseAt+readingEstimate(game.q));
+  return send(res,snapshot(null,auth));
+ }
+ if(auth?.role!=='professor')bad('Professor authorization required.',403);
+ if(action==='hostAnswer'){
+  if(game.phase!=='open'||b.questionId!==game.q?.id||game.hostAnswer!==null||!Number.isInteger(b.index)||b.index<0||b.index>3)bad('Professor answer is not available.');
+  game.hostAnswer=b.index;
+ }else if(action==='hostPhoto'){game.hostPhoto=validPhoto(b.photo);save('professor-photo.json',game.hostPhoto)}
  else bad('Unknown action',404);
- return send(res,snapshot(null,true));
+ return send(res,snapshot(null,auth));
  }
  if(req.method!=='GET')bad('Not found',404);
- let file=['/','/stage','/play','/host'].includes(url.pathname)?'index.html':url.pathname.slice(1);
+ let file=['/','/stage','/play','/host','/professor'].includes(url.pathname)?'index.html':url.pathname.slice(1);
  if(!/^[a-zA-Z0-9._-]+$/.test(file)||!mime[path.extname(file)])bad('Not found',404);
  const full=path.join(ROOT,'public',file);if(!fs.existsSync(full))bad('Not found',404);
  res.writeHead(200,{'Content-Type':mime[path.extname(file)],'Cache-Control':'no-cache'});fs.createReadStream(full).pipe(res);
